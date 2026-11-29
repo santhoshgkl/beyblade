@@ -519,7 +519,10 @@ function events(a,b){
     hold[c+pid]=Date.now()+SPIN_MS;
     setTimeout(()=>{if(S.picks[c]===pid){toast(nameOf(pid)+" got "+byId[c].name,byId[c].hex);tone(990,.08,"triangle",.04)}render()},SPIN_MS+50)}}
   const n=Object.keys(b.players).length,drawn=Object.keys(b.picks).length;
-  if(b.open&&n>1&&drawn===n&&Object.keys(a.picks).length<n){setTimeout(()=>{confetti(Object.keys(b.picks).map(c=>byId[c].hex),220);
+  if(b.open&&n>1&&drawn===n&&Object.keys(a.picks).length<n){const r=b.round;setTimeout(()=>{
+    // celebrate only if that round is still on screen and complete (not after Start round / reset)
+    if(!code||S.round!==r||!S.open||Object.keys(S.picks).length!==Object.keys(S.players).length)return;
+    confetti(Object.keys(S.picks).map(c=>byId[c].hex),220);
     [660,880,1320].forEach((f,i)=>setTimeout(()=>tone(f,.22,"square",.05),i*120));toast("Everyone has a colour!")},SPIN_MS+400)}
 }
 
@@ -703,7 +706,7 @@ function render(){
   const now=Date.now(), shown={};
   for(const c in S.picks){const pid=S.picks[c];if(pid===myPid&&busy)continue;if(hold[c+pid]&&hold[c+pid]>now)continue;shown[c]=pid}
   const pids=Object.keys(S.players), n=pids.length, drawn=Object.keys(shown).length;
-  const taken=new Set(Object.values(S.picks)), waiting=pids.filter(p=>!taken.has(p));
+  const taken=new Set(Object.values(shown)), waiting=pids.filter(p=>!taken.has(p)&&!(p===myPid&&busy));
   $("codeBig").textContent=code;$("roleLbl").textContent=host?"You're the host · code":"Game code";
   $("roundPill").textContent="Round "+S.round;
 
