@@ -112,6 +112,16 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .invite{background:linear-gradient(160deg,var(--invite1),var(--invite2));border-color:var(--invite-line)}
 .invite .bigcode{font-family:var(--display);font-size:3rem;letter-spacing:.35em;text-align:center;line-height:1;padding:6px 0 2px .35em;color:var(--gold-text);text-shadow:0 0 20px rgba(255,194,51,.35)}
 .invite .url{word-break:break-all;font-size:.82rem;text-align:center;color:var(--muted);user-select:all}
+.qr{background:#FFFFFF;border-radius:16px;padding:10px;width:200px;max-width:70%;margin:0 auto;box-shadow:0 6px 20px -8px var(--shadow)}
+.qr svg{display:block;width:100%;height:auto}
+.qrcap{text-align:center;font-size:.85rem;color:var(--muted);margin-top:-4px}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.12em}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--invite-line)}
+.qrmini{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.sugs{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.sugs span{width:100%;text-align:center;font-size:.85rem;color:var(--muted)}
+.sug{border:1.5px solid var(--gold-text);background:var(--panel2);color:var(--ink);border-radius:999px;padding:9px 16px;font-weight:700}
+.sug:active{transform:scale(.96)}
 .invite .row{display:flex;gap:8px;flex-wrap:wrap}
 .invite .row>*{flex:1 1 140px;text-align:center}
 .wa{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;border-radius:12px;padding:10px 14px;background:var(--wa);color:#fff;font-weight:600}
@@ -260,6 +270,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <label class="f">Your name<small>This is how other players will see you.</small><input id="joinName" maxlength="24" placeholder="e.g. Ravi" autocomplete="off" enterkeyhint="go"></label>
       <button class="gold" id="joinBtn" type="button">Join game</button>
       <p class="msg" id="joinMsg"></p>
+      <div class="sugs" id="nameSugs" hidden></div>
     </div>
   </div>
 
@@ -272,6 +283,9 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 
     <div class="card invite" id="inviteCard" hidden>
       <h3>Invite your bladers</h3>
+      <div class="qr" id="qrBox" hidden></div>
+      <p class="qrcap" id="qrCap" hidden>Players scan this with their phone camera to join.</p>
+      <div class="or" id="qrOr" hidden>or</div>
       <p>Players open this page, tap <b>I'm joining</b> and enter:</p>
       <div class="bigcode" id="shareCode">----</div>
       <p class="url" id="shareUrl"></p>
@@ -280,7 +294,9 @@ input.bad{border-color:var(--bad);animation:shake .35s}
         <a class="wa" id="waBtn" href="#" target="_blank" rel="noopener">Send on WhatsApp</a>
       </div>
     </div>
-    <div class="invite-mini" id="inviteMini" hidden><span>Someone missing? Code <b id="miniCode"></b></span><button class="ghost" type="button" id="copyBtn2">Copy invite link</button></div>
+    <div class="invite-mini" id="inviteMini" hidden><span>Someone missing? Code <b id="miniCode"></b></span>
+      <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" type="button" id="qrToggle" hidden>Show QR</button><button class="ghost" type="button" id="copyBtn2">Copy invite link</button></span></div>
+    <div class="qrmini" id="qrMini" hidden><div class="qr" id="qrBox2"></div><p class="qrcap">Scan with the phone camera to join.</p></div>
 
     <div class="stage" id="stage">
       <div class="kicker" id="kicker">Round 0</div>
@@ -317,6 +333,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
   </div>
 </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <script>
 const COLORS=[
  ["red","Red","#E53935"],["green","Green","#2E9D46"],["blue","Blue","#1E63D6"],["yellow","Yellow","#FFD425"],
@@ -494,7 +511,7 @@ async function createGame(){
 
 /* ---------- player: join ---------- */
 async function joinGame(c,name){
-  $("joinMsg").textContent="";
+  $("joinMsg").textContent="";hideSugs();
   ls.set("bb-name",name);
   code=c;S=emptyState();prev=null;
   $("joinBtn").disabled=true;$("joinBtn").textContent="Joining…";
@@ -502,11 +519,11 @@ async function joinGame(c,name){
   $("joinBtn").disabled=false;$("joinBtn").textContent="Join game";
   if(lastConn!=="live"){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
   if(!S.found){code=null;$("joinMsg").textContent="No game found with code "+c+". Check the code with the host.";bad($("codeInput"));return}
-  if(nameTaken(S,name,myPid)){code=null;$("joinMsg").textContent=name+" is already in this game. Please use a different name, like "+name+" 2 or your surname.";bad($("joinName"));return}
+  if(nameTaken(S,name,myPid)){$("joinMsg").textContent=name+" is already in this game. Pick a different name.";showSugs(name);code=null;bad($("joinName"));return}
   // claim the name, then check nobody else took it at the same moment
   try{await post({t:"hello",pid:myPid,name})}catch(e){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
   for(let i=0;i<4;i++){await poll();if(S.players[myPid]||S.clash[myPid])break;await new Promise(r=>setTimeout(r,400))}
-  if(!S.players[myPid]){code=null;$("joinMsg").textContent=name+" was just taken by someone else. Please use a different name.";bad($("joinName"));return}
+  if(!S.players[myPid]){$("joinMsg").textContent=name+" was just taken by someone else. Pick a different name.";showSugs(name);code=null;bad($("joinName"));return}
   ls.set("bb-game",{code});
   enterGame();
   tone(520,.1,"triangle",.06);setTimeout(()=>tone(780,.14,"triangle",.06),90);buzz(40);
@@ -565,6 +582,25 @@ async function copyInvite(b){const label=b.textContent;
   catch(e){b.textContent=inviteLink()}
   setTimeout(()=>{b.textContent=label},2200)}
 
+/* ---------- QR code for the invite link ---------- */
+let qrFor=null,qrSvgCache="";
+function qrSvg(){if(typeof qrcode!=="function")return "";if(qrFor!==code){try{const q=qrcode(0,"M");q.addData(inviteLink());q.make();
+  qrSvgCache=q.createSvgTag({cellSize:6,margin:2,scalable:true});qrFor=code}catch(e){qrSvgCache=""}}return qrSvgCache}
+let qrMiniOpen=false;
+
+/* ---------- name suggestions when a name is taken ---------- */
+function suggestNames(name){const out=[];name=name.charAt(0).toUpperCase()+name.slice(1);
+  for(let i=2;out.length<2&&i<30;i++){const n=(name+" "+i).slice(0,24);if(!nameTaken(S,n,myPid))out.push(n)}
+  const jr=(name+" Jr").slice(0,24);if(!nameTaken(S,jr,myPid))out.push(jr);
+  return out}
+function showSugs(name){const box=$("nameSugs");box.innerHTML="";const list=suggestNames(name);
+  if(!list.length){box.hidden=true;return}
+  const l=document.createElement("span");l.textContent="Tap one to join with it:";box.appendChild(l);
+  for(const n of list){const b=document.createElement("button");b.type="button";b.className="sug";b.textContent=n;
+    b.onclick=()=>{$("joinName").value=n;joinFromForm()};box.appendChild(b)}
+  box.hidden=false}
+function hideSugs(){$("nameSugs").hidden=true;$("nameSugs").innerHTML=""}
+
 /* ---------- render ---------- */
 function render(){
   if(!code||$("game").hidden)return;
@@ -577,8 +613,12 @@ function render(){
   $("roundPill").textContent="Round "+S.round;
 
   // invite
-  $("inviteCard").hidden=!(host&&!S.open);$("inviteMini").hidden=!(host&&S.open);
+  $("inviteCard").hidden=!(host&&!S.open);$("inviteMini").hidden=!(host&&S.open);$("qrMini").hidden=!(host&&S.open&&qrMiniOpen);
   if(host){$("shareCode").textContent=code;$("shareUrl").textContent=inviteLink();$("miniCode").textContent=code;
+    const svg=qrSvg();
+    for(const id of ["qrBox","qrCap","qrOr"])$(id).hidden=!svg;
+    if(svg&&$("qrBox").dataset.code!==code){$("qrBox").innerHTML=svg;$("qrBox2").innerHTML=svg;$("qrBox").dataset.code=code}
+    $("qrToggle").hidden=!svg;$("qrToggle").textContent=qrMiniOpen?"Hide QR":"Show QR";
     $("waBtn").href="https://wa.me/?text="+encodeURIComponent("Join our Beyblade colour draw! Open "+inviteLink()+" (game code "+code+")")}
 
   // stage
@@ -690,6 +730,8 @@ $("joinName").addEventListener("keydown",e=>{if(e.key==="Enter")joinFromForm()})
 $("leaveBtn").onclick=leave;
 $("copyBtn").onclick=e=>copyInvite(e.currentTarget);
 $("copyBtn2").onclick=e=>copyInvite(e.currentTarget);
+$("qrToggle").onclick=()=>{qrMiniOpen=!qrMiniOpen;render()};
+$("joinName").addEventListener("input",()=>{$("joinName").classList.remove("bad")});
 // sparks around the bowl while spinning
 (()=>{const box=document.querySelector(".sparks");for(let i=0;i<12;i++){const s=document.createElement("i");s.style.setProperty("--a",(i*30)+"deg");s.style.animationDelay=(i*.04)+"s";box.appendChild(s)}})();
 
