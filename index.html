@@ -432,7 +432,7 @@ function render(){
     if(!S.open){
       title.textContent=nPlayers<2?"Waiting for players to join":"When everyone's in, start the draw";
       stepList([["Share the code "+code+" with the players.",nPlayers>1?"done":"now"],
-                ["Wait until everyone shows up in the Players list below. ("+nPlayers+" so far)",nPlayers>1?"now":""],
+                ["Wait until everyone shows up ("+nPlayers+" so far)",nPlayers>1?"now":""],
                 ["Tap Start the draw.",""],["Everyone taps Draw my colour.",""]]);
       ob.hidden=false;ob.disabled=nPlayers<2;ob.textContent=nPlayers<2?"Start the draw (waiting for players)":"Start the draw for "+nPlayers+" players";
     } else {
@@ -473,8 +473,6 @@ function render(){
     li.querySelector(".nm").textContent=String(pl.name||"Player");
     li.querySelector(".me").textContent=[pid===myPid?"you":"",pid===S.creator?"host":""].filter(Boolean).join(" · ");
     li.querySelector(".col").textContent=c?c.name:(S.open?"Hasn't drawn yet":"Joined");
-    if(c&&(pid===myPid||host)){const b=document.createElement("button");b.type="button";b.className="x";b.textContent="Put back";
-      b.setAttribute("aria-label","Put back "+c.name);b.onclick=()=>act({t:"putback",pid:myPid,c:c.id});li.appendChild(b)}
     ul.appendChild(li)}
 
   // host: new round
