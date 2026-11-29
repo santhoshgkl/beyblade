@@ -329,7 +329,8 @@ const topFill=hex=>"radial-gradient(circle at 35% 30%,"+hex+","+hex+" 45%,rgba(0
 
 const myPid=ls.get("bb-pid")||rand(12); ls.set("bb-pid",myPid);
 let code=null, es=null, busy=false, confirmReset=false, lastConn="off", pollTimer=null, polling=false, pollAgain=false;
-let S=emptyState(), results={}, msgs=[], reconcileTimer=null, prev=null, justDrew=null;
+let S=emptyState(), results={}, msgs=[], reconcileTimer=null, prev=null, justDrew=null, hold={};
+const SPIN_MS=1700;
 function emptyState(){return {round:0,players:{},picks:{},creator:null,found:false,open:false}}
 const topic=()=>TOPIC_PREFIX+code;
 const isHost=()=>S.creator===myPid;
@@ -396,7 +397,7 @@ function replay(list){
       else if(!free.length)res[m.id]={err:"All colours are taken."};
       else if(!(r>=0&&r<1))res[m.id]={err:"Couldn't draw."};
       else{const c=free[Math.floor(r*free.length)];st.picks[c.id]=pid;res[m.id]={c:c.id}}}
-    else if(d.t==="newround"){if(pid===st.creator){st.round++;st.picks={};st.open=false}}
+    else if(d.t==="newround"){if(pid===st.creator){st.round++;st.picks={};st.open=!!d.open}}
     else if(d.t==="resetrounds"){if(pid===st.creator){st.round=0;st.picks={};st.open=false}}
   }
   return [st,res];
@@ -407,12 +408,14 @@ function apply(st,res){const before=prev;S=st;results=res;events(before,S);prev=
 function events(a,b){
   if(!a||!a.found||!b.found)return;
   for(const pid in b.players)if(!a.players[pid]&&pid!==myPid){toast(nameOf(pid)+" joined");tone(660,.1,"triangle",.05)}
-  if(!a.open&&b.open)countdown();
-  if(b.round!==a.round&&!b.open){toast(b.round===0?"Rounds reset to 0":"Round "+b.round+" is ready");justDrew=null}
-  for(const c in b.picks){const pid=b.picks[c];if(a.picks[c]!==pid&&pid!==myPid){toast(nameOf(pid)+" got "+byId[c].name,byId[c].hex);tone(990,.08,"triangle",.04)}}
+  if(b.open&&(!a.open||b.round!==a.round))countdown();
+  if(b.round!==a.round){justDrew=null;tilesSeen.clear();if(b.round===0)toast("Rounds reset to 0")}
+  for(const c in b.picks){const pid=b.picks[c];if(a.picks[c]!==pid&&pid!==myPid&&!hold[c+pid]){
+    hold[c+pid]=Date.now()+SPIN_MS;
+    setTimeout(()=>{if(S.picks[c]===pid){toast(nameOf(pid)+" got "+byId[c].name,byId[c].hex);tone(990,.08,"triangle",.04)}render()},SPIN_MS+50)}}
   const n=Object.keys(b.players).length,drawn=Object.keys(b.picks).length;
   if(b.open&&n>1&&drawn===n&&Object.keys(a.picks).length<n){setTimeout(()=>{confetti(Object.keys(b.picks).map(c=>byId[c].hex),220);
-    [660,880,1320].forEach((f,i)=>setTimeout(()=>tone(f,.22,"square",.05),i*120));toast("Everyone has a colour!")},1200)}
+    [660,880,1320].forEach((f,i)=>setTimeout(()=>tone(f,.22,"square",.05),i*120));toast("Everyone has a colour!")},SPIN_MS+400)}
 }
 
 /* ---------- relay I/O ---------- */
@@ -514,7 +517,7 @@ async function draw(){
     if(!outcome){const mc=myColor();outcome=mc?{c:mc}:{err:"The draw is taking a while. Check the bladers list in a moment."}}
   }catch(e){outcome={err:"Couldn't reach the server. Check your internet and try again."}}
   // let the top spin for a moment of suspense
-  const wait=Math.max(0,(reduce?0:1600)-(performance.now()-started));await new Promise(r=>setTimeout(r,wait));
+  const wait=Math.max(0,(reduce?0:SPIN_MS)-(performance.now()-started));await new Promise(r=>setTimeout(r,wait));
   $("bowl").classList.remove("fast");disc.className="top spin-slow";
   if(outcome.c){const c=byId[outcome.c];justDrew=outcome.c;confetti([c.hex,"#FFFFFF",c.hex,"#FFC233"]);buzz([80,50,160]);
     tone(523,.15,"triangle",.08);setTimeout(()=>tone(784,.15,"triangle",.08),110);setTimeout(()=>tone(1047,.3,"triangle",.08),220)}
@@ -537,7 +540,9 @@ async function copyInvite(b){const label=b.textContent;
 function render(){
   if(!code||$("game").hidden)return;
   const host=isHost(), mine=myColor();
-  const pids=Object.keys(S.players), n=pids.length, drawn=Object.keys(S.picks).length;
+  const now=Date.now(), shown={};
+  for(const c in S.picks){const pid=S.picks[c];if(pid===myPid&&busy)continue;if(hold[c+pid]&&hold[c+pid]>now)continue;shown[c]=pid}
+  const pids=Object.keys(S.players), n=pids.length, drawn=Object.keys(shown).length;
   const taken=new Set(Object.values(S.picks)), waiting=pids.filter(p=>!taken.has(p));
   $("codeBig").textContent=code;$("roleLbl").textContent=host?"You're the host · code":"Game code";
   $("roundPill").textContent="Round "+S.round;
@@ -570,7 +575,7 @@ function render(){
 
   // tiles
   $("playersHead").textContent="Bladers · "+n;
-  const owner={};for(const c in S.picks)owner[S.picks[c]]=c;
+  const owner={};for(const c in shown)owner[shown[c]]=c;
   const tiles=$("tiles");tiles.innerHTML="";
   if(!n){const p=document.createElement("p");p.className="empty";p.textContent="No one has joined yet.";tiles.appendChild(p)}
   pids.sort((a,b)=>(a===myPid?-1:b===myPid?1:0)||(a===S.creator?-1:b===S.creator?1:0));
@@ -602,7 +607,7 @@ function render(){
 
   // board
   const board=$("board");board.innerHTML="";let free=0;
-  for(const c of COLORS){const pid=S.picks[c.id];if(!pid)free++;
+  for(const c of COLORS){const pid=shown[c.id];if(!pid)free++;
     const d=document.createElement("div");d.className="chip"+(pid?" taken":"");
     d.style.background=c.hex;d.style.color=textOn(c.hex);
     d.innerHTML='<span class="cn"></span><span class="tk"></span>';
@@ -619,7 +624,7 @@ function render(){
   else if(!host&&!S.open){label="Waiting for "+hostName();h="Your button unlocks when the draw starts."}
   else if(!mine){label="Draw my colour";enabled=true;onTap=draw}
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
-  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid})};h="Clears this round's colours."}
+  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true})};h="Clears the colours and starts the countdown."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;
   if(!$("hint").classList.contains("err"))hint(h);
