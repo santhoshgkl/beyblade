@@ -430,7 +430,9 @@ function apply(st,res){const before=prev;S=st;results=res;events(before,S);prev=
 function events(a,b){
   if(!a||!a.found||!b.found)return;
   for(const pid in b.players)if(!a.players[pid]&&pid!==myPid){toast(nameOf(pid)+" joined");tone(660,.1,"triangle",.05)}
-  if(b.open&&(!a.open||b.round!==a.round))countdown();
+  // countdown when the draw opens; the host skips it when starting round 2, 3, …
+  const newRound=b.round!==a.round&&b.round>1;
+  if(b.open&&(!a.open||b.round!==a.round)&&!(newRound&&b.creator===myPid))countdown();
   if(b.round!==a.round){justDrew=null;tilesSeen.clear();if(b.round===0)toast("Rounds reset to 0")}
   for(const c in b.picks){const pid=b.picks[c];if(a.picks[c]!==pid&&pid!==myPid&&!hold[c+pid]){
     hold[c+pid]=Date.now()+SPIN_MS;
@@ -652,7 +654,7 @@ function render(){
   else if(!host&&!S.open){label="Waiting for "+hostName();h="Your button unlocks when the draw starts."}
   else if(!mine){label="Draw my colour";enabled=true;onTap=draw}
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
-  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true})};h="Clears the colours and starts the countdown."}
+  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true})};h="Clears the colours. Players get the countdown."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;
   if(!$("hint").classList.contains("err"))hint(h);
