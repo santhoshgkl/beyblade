@@ -112,10 +112,10 @@ section{display:flex;flex-direction:column;gap:10px}
       </div>
     </div>
     <div class="card">
-      <h3>Host a new game</h3>
-      <p>One phone hosts and hands out the colours. Keep this page open on the host phone while everyone draws.</p>
+      <h3>Start a new game</h3>
+      <p>You get a 4-letter code to share. Nobody needs to keep the page open; phones can switch apps and come back.</p>
       <div class="row">
-        <button class="primary" id="hostBtn" type="button">Host game</button>
+        <button class="primary" id="hostBtn" type="button">Start game</button>
         <button id="resumeBtn" type="button" hidden></button>
       </div>
     </div>
@@ -153,7 +153,6 @@ section{display:flex;flex-direction:column;gap:10px}
   </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 const COLORS=[
  ["red","Red","#E53935"],["blue","Blue","#1E63D6"],["green","Green","#2E9D46"],["yellow","Yellow","#FFD425"],
@@ -164,7 +163,10 @@ const COLORS=[
  ["magenta","Magenta","#D6249F"]
 ].map(([id,name,hex])=>({id,name,hex}));
 const byId=Object.fromEntries(COLORS.map(c=>[c.id,c]));
-const PREFIX="bbcolourdraw-v1-";
+/* Relay: ntfy.sh (free, no account). Every phone posts its moves to one topic and
+   replays the same ordered list, so every phone computes the same result. */
+const RELAY=window.BB_RELAY||"https://ntfy.sh";
+const TOPIC_PREFIX="bbcolourdraw-v2-k7q-";
 const $=id=>document.getElementById(id);
 const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
           set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}},
@@ -177,114 +179,102 @@ function lum(hex){const n=parseInt(hex.slice(1),16),f=v=>(v/=255)<=.03928?v/12.9
   return .2126*f(n>>16&255)+.7152*f(n>>8&255)+.0722*f(n&255)}
 const textOn=hex=>lum(hex)>.35?"#15181E":"#FFFFFF";
 
-/* ---------- identity & state ---------- */
 const myPid=ls.get("bb-pid")||rand(12); ls.set("bb-pid",myPid);
-let role=null, code=null, peer=null, hostConn=null, retryTimer=null, busy=false, confirmNew=false, lastConn="off";
-let S={round:1,players:{},picks:{}};     // players[pid]={name,online}; picks[colorId]=pid
-const conns=new Set();                    // host side: open guest connections
-
-function setStatus(kind,text){const s=$("sync");s.className="sync"+(kind==="live"?" live":kind==="bad"?" bad":"");$("syncText").textContent=text;lastConn=kind;render()}
+let code=null, es=null, busy=false, confirmNew=false, lastConn="off", pollTimer=null, polling=false, pollAgain=false;
+let S=emptyState(), results={}, msgs=[], reconcileTimer=null;
+function emptyState(){return {round:1,players:{},picks:{},creator:null,found:false}}
+const topic=()=>TOPIC_PREFIX+code;
+const isCreator=()=>S.creator===myPid;
 const myColor=()=>Object.keys(S.picks).find(c=>S.picks[c]===myPid)||null;
 
-/* ---------- host logic: the only place colours are handed out ---------- */
-function hostAct(pid,m){
-  if(!m||typeof m!=="object")return null;
-  let reply=null;
-  if(m.t==="hello"){S.players[pid]={name:cleanName(m.name)||"Player",online:true}}
-  else if(!S.players[pid]){return null}
-  else if(m.t==="rename"){S.players[pid].name=cleanName(m.name)||S.players[pid].name}
-  else if(m.t==="draw"){
-    const have=Object.keys(S.picks).find(c=>S.picks[c]===pid);
-    if(have)reply={t:"err",m:"You already have "+byId[have].name+" this round."};
-    else{const free=COLORS.filter(c=>!S.picks[c.id]);
-      if(!free.length)reply={t:"err",m:"All colours are taken. The host can start a new round."};
-      else{const c=free[Math.floor(Math.random()*free.length)];S.picks[c.id]=pid;reply={t:"drew",c:c.id}}}}
-  else if(m.t==="putback"){if(byId[m.c]&&(S.picks[m.c]===pid||pid===myPid))delete S.picks[m.c]}
-  else if(m.t==="newround"){if(pid===myPid){S.round++;S.picks={}}}
-  ls.set("bb-host",{code,S});
-  broadcast();render();
-  return reply;
-}
-function broadcast(){for(const c of conns){try{c.send({t:"state",S})}catch(e){}}}
-function refreshOnline(){
-  const on=new Set([myPid]);for(const c of conns)if(c.pid)on.add(c.pid);
-  for(const pid in S.players)S.players[pid].online=on.has(pid);
+function setStatus(kind,text){const s=$("sync");s.className="sync"+(kind==="live"?" live":kind==="bad"?" bad":"");$("syncText").textContent=text;lastConn=kind;render()}
+
+/* ---------- the shared rules: replay every move in order ---------- */
+function replay(msgs){
+  const st=emptyState(),res={};
+  for(const m of msgs){
+    let d;try{d=JSON.parse(m.message)}catch(e){continue}
+    if(!d||typeof d!=="object"||typeof d.pid!=="string")continue;
+    const pid=d.pid.slice(0,40);
+    if(d.t==="create"){if(!st.creator){st.creator=pid;st.found=true}}
+    else if(d.t==="hello"){st.players[pid]={name:cleanName(d.name)||"Player"}}
+    else if(d.t==="draw"){
+      if(!st.players[pid])st.players[pid]={name:cleanName(d.name)||"Player"};
+      const have=Object.keys(st.picks).find(c=>st.picks[c]===pid);
+      const free=COLORS.filter(c=>!st.picks[c.id]);
+      const r=Number(d.r);
+      if(have)res[m.id]={err:"You already have "+byId[have].name+" this round."};
+      else if(!free.length)res[m.id]={err:"All colours are taken. Start a new round."};
+      else if(!(r>=0&&r<1))res[m.id]={err:"Couldn't draw."};
+      else{const c=free[Math.floor(r*free.length)];st.picks[c.id]=pid;res[m.id]={c:c.id}}}
+    else if(d.t==="putback"){if(byId[d.c]&&(st.picks[d.c]===pid||pid===st.creator))delete st.picks[d.c]}
+    else if(d.t==="newround"){if(pid===st.creator){st.round++;st.picks={}}}
+  }
+  return [st,res];
 }
 
-function startHost(resume){
+/* ---------- relay I/O ---------- */
+async function poll(){
+  if(!code)return;
+  if(polling){pollAgain=true;return}
+  polling=true;
+  try{
+    const r=await fetch(RELAY+"/"+topic()+"/json?poll=1&since=all",{cache:"no-store"});
+    if(!r.ok)throw new Error("HTTP "+r.status);
+    const txt=await r.text();
+    msgs=txt.split("\n").filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(m=>m&&m.event==="message");
+    [S,results]=replay(msgs);
+    setStatus("live","Connected · live");
+  }catch(e){setStatus("bad","Can't reach the server")}
+  polling=false;
+  if(pollAgain){pollAgain=false;poll()}else render();
+}
+async function post(obj){
+  const r=await fetch(RELAY+"/"+topic(),{method:"POST",body:JSON.stringify(obj)});
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  const j=await r.json().catch(()=>({}));
+  return j.id||null;
+}
+function listen(){
+  stopListen();
+  try{
+    es=new EventSource(RELAY+"/"+topic()+"/sse");
+    es.onmessage=e=>{                       // apply live moves at once, then confirm the order with one poll
+      let m;try{m=JSON.parse(e.data)}catch(_){return}
+      if(!m||m.event!=="message"||msgs.some(x=>x.id===m.id))return;
+      msgs.push(m);[S,results]=replay(msgs);render();
+      clearTimeout(reconcileTimer);reconcileTimer=setTimeout(poll,2000)};
+    es.onerror=()=>{};
+  }catch(e){}
+  // backup check, only while the live feed is down (keeps well inside the relay's free limits)
+  clearInterval(pollTimer);pollTimer=setInterval(()=>{if(!es||es.readyState!==1)poll()},20000);
+}
+function stopListen(){if(es){try{es.close()}catch(e){}es=null}clearInterval(pollTimer)}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&code){if(!es||es.readyState===2)listen();poll()}});
+
+/* ---------- start / join ---------- */
+async function startGame(resume){
   const name=cleanName($("nameInput").value);
   if(!name){$("lobbyMsg").textContent="Type your name first.";$("nameInput").focus();return}
   ls.set("bb-name",name);
-  role="host";
-  const saved=ls.get("bb-host");
-  if(resume&&saved&&saved.code){code=saved.code;S=saved.S}else{code=newCode();S={round:1,players:{},picks:{}}}
-  S.players[myPid]={name,online:true};
-  ls.set("bb-host",{code,S});
-  showGame();openHostPeer();
+  const saved=ls.get("bb-game");
+  code=resume&&saved?saved.code:newCode();
+  ls.set("bb-game",{code});
+  S=emptyState();showGame();setStatus("wait","Connecting…");
+  try{if(!resume)await post({t:"create",pid:myPid});await post({t:"hello",pid:myPid,name})}
+  catch(e){setStatus("bad","Can't reach the server");$("msg").textContent="Couldn't start the game. Check your internet and try again."}
+  listen();poll();
 }
-function openHostPeer(){
-  setStatus("wait","Starting game…");
-  peer=new Peer(PREFIX+code,{debug:0});
-  peer.on("open",()=>{setStatus("live","Hosting · live")});
-  peer.on("connection",conn=>{
-    conn.on("open",()=>{conns.add(conn)});
-    conn.on("data",d=>{
-      if(d&&d.t==="hello"&&typeof d.pid==="string")conn.pid=d.pid.slice(0,40);
-      if(!conn.pid)return;
-      const r=hostAct(conn.pid,d);refreshOnline();broadcast();render();
-      if(r)try{conn.send(r)}catch(e){}
-      if(d.t==="hello")try{conn.send({t:"state",S})}catch(e){}
-    });
-    const gone=()=>{conns.delete(conn);refreshOnline();broadcast();render()};
-    conn.on("close",gone);conn.on("error",gone);
-  });
-  peer.on("disconnected",()=>{setStatus("wait","Reconnecting…");try{peer.reconnect()}catch(e){}});
-  peer.on("error",e=>{
-    if(e.type==="unavailable-id"){setStatus("wait","Reclaiming code "+code+"…");try{peer.destroy()}catch(_){};clearTimeout(retryTimer);retryTimer=setTimeout(openHostPeer,4000)}
-    else if(e.type==="network"||e.type==="server-error"||e.type==="socket-error"||e.type==="socket-closed"){setStatus("bad","No internet connection");clearTimeout(retryTimer);retryTimer=setTimeout(()=>{try{peer.destroy()}catch(_){};openHostPeer()},5000)}
-  });
-}
-
-/* ---------- guest ---------- */
-function startJoin(){
+async function joinGame(){
   const name=cleanName($("nameInput").value), c=cleanCode($("codeInput").value);
   if(!name){$("lobbyMsg").textContent="Type your name first.";$("nameInput").focus();return}
   if(c.length!==4){$("lobbyMsg").textContent="The game code has 4 letters.";$("codeInput").focus();return}
-  ls.set("bb-name",name);ls.set("bb-guest",{code:c});
-  role="guest";code=c;S={round:1,players:{},picks:{}};
-  showGame();setStatus("wait","Connecting…");
-  peer=new Peer(PREFIX+code+"-"+rand(8),{debug:0});
-  peer.on("open",connectHost);
-  peer.on("disconnected",()=>{try{peer.reconnect()}catch(e){}});
-  peer.on("error",e=>{
-    if(e.type==="peer-unavailable"){setStatus("bad","Game "+code+" not found");$("msg").textContent="Can't find game "+code+". Check the code, and make sure the host has the page open.";retry()}
-    else if(e.type==="network"||e.type==="server-error"||e.type==="socket-error"){setStatus("bad","No internet connection");retry()}
-  });
-}
-function retry(){clearTimeout(retryTimer);retryTimer=setTimeout(()=>{if(role==="guest"&&peer&&!peer.destroyed){if(peer.disconnected)try{peer.reconnect()}catch(e){};connectHost()}},4000)}
-function connectHost(){
-  if(role!=="guest")return;
-  if(hostConn)try{hostConn.close()}catch(e){}
-  const conn=peer.connect(PREFIX+code,{reliable:true});hostConn=conn;
-  conn.on("open",()=>{$("msg").textContent="";setStatus("live","Connected · live");conn.send({t:"hello",pid:myPid,name:ls.get("bb-name")||"Player"})});
-  conn.on("data",onHostData);
-  const lost=()=>{if(hostConn!==conn||role!=="guest")return;setStatus("bad","Lost the host · retrying");retry()};
-  conn.on("close",lost);conn.on("error",lost);
-}
-let pendingDraw=null;
-function onHostData(d){
-  if(!d||typeof d!=="object")return;
-  if(d.t==="state"&&d.S&&typeof d.S==="object"){
-    S={round:+d.S.round||1,players:d.S.players||{},picks:{}};
-    for(const k in (d.S.picks||{}))if(byId[k])S.picks[k]=String(d.S.picks[k]);
-    render()}
-  else if(d.t==="drew"&&byId[d.c]&&pendingDraw){const f=pendingDraw;pendingDraw=null;f(byId[d.c])}
-  else if(d.t==="err"&&pendingDraw){const f=pendingDraw;pendingDraw=null;f(null,String(d.m||"Couldn't draw."))}
-}
-function send(m){
-  if(role==="host")return hostAct(myPid,m);
-  if(hostConn&&hostConn.open){hostConn.send(m);return true}
-  $("msg").textContent="Not connected to the host yet.";return false;
+  ls.set("bb-name",name);ls.set("bb-game",{code:c});
+  code=c;S=emptyState();showGame();setStatus("wait","Connecting…");
+  await poll();
+  if(!S.found&&lastConn==="live"){$("msg").textContent="No game with code "+c+" yet. Check the code with whoever started it.";}
+  try{await post({t:"hello",pid:myPid,name})}catch(e){setStatus("bad","Can't reach the server")}
+  listen();poll();
 }
 
 /* ---------- actions ---------- */
@@ -302,66 +292,62 @@ function animateTo(color){
 async function draw(){
   if(busy)return;$("msg").textContent="";
   busy=true;render();$("disc").classList.add("spin");setResult("Drawing…","");
-  let color=null,err=null;
-  if(role==="host"){const r=hostAct(myPid,{t:"draw"});if(r&&r.t==="drew")color=byId[r.c];else err=r?r.m:"Couldn't draw."}
-  else{
-    const p=new Promise(res=>{pendingDraw=(c,e)=>res([c,e])});
-    if(!send({t:"draw"})){pendingDraw=null;err="Not connected to the host yet."}
-    else{const t=new Promise(res=>setTimeout(()=>res([null,"The host didn't answer. Try again."]),8000));
-      [color,err]=await Promise.race([p,t]);if(err&&pendingDraw)pendingDraw=null}}
-  if(color){await animateTo(color);setResult("You got",color.name)}
-  else{$("disc").classList.remove("spin");$("msg").textContent=err;setResult("Round "+S.round,"Ready")}
+  let outcome=null;
+  try{
+    const id=await post({t:"draw",pid:myPid,name:ls.get("bb-name")||"Player",r:Math.random()});
+    for(let i=0;i<40&&!outcome;i++){
+      if(id&&results[id]){outcome=results[id];break}
+      if(i===8||i===25)await poll();else await new Promise(r=>setTimeout(r,250))}
+    if(!outcome){const mc=myColor();outcome=mc?{c:mc}:{err:"The draw is taking a while. Check the list below in a moment."}}
+  }catch(e){outcome={err:"Couldn't reach the server. Check your internet and try again."}}
+  if(outcome.c){await animateTo(byId[outcome.c]);setResult("You got",byId[outcome.c].name)}
+  else{$("disc").classList.remove("spin");$("msg").textContent=outcome.err;setResult("Round "+S.round,"Ready")}
   busy=false;render();
 }
-function showGame(){$("lobby").hidden=true;$("game").hidden=false;$("lobbyMsg").textContent="";$("disc").style.background="";setResult("Round "+S.round,"Ready");render()}
+async function act(obj){try{await post(obj);await poll()}catch(e){$("msg").textContent="Couldn't reach the server. Try again."}}
+function showGame(){$("lobby").hidden=true;$("game").hidden=false;$("lobbyMsg").textContent="";$("msg").textContent="";$("disc").style.background="";setResult("Round 1","Ready");render()}
 function leave(){
-  clearTimeout(retryTimer);
-  try{if(peer)peer.destroy()}catch(e){}
-  peer=null;hostConn=null;conns.clear();
-  if(role==="guest")ls.del("bb-guest");
-  role=null;code=null;setStatus("off","Not connected");
+  stopListen();ls.del("bb-game");code=null;S=emptyState();setStatus("off","Not connected");
   $("game").hidden=true;$("lobby").hidden=false;history.replaceState(null,"",location.pathname);initLobby();
 }
 function inviteLink(){return location.origin+location.pathname+"?join="+code}
 
 /* ---------- render ---------- */
 function render(){
-  if(!role)return;
-  const isHost=role==="host";
-  $("codeBig").textContent=code||"----";
-  $("codeLbl").textContent=isHost?"You're hosting · game code":"Joined game";
-  $("copyBtn").hidden=!isHost;
+  if(!code)return;
+  const creator=isCreator();
+  $("codeBig").textContent=code;
+  $("codeLbl").textContent=creator?"Your game · code":"Joined game";
   const mine=myColor();
   $("drawBtn").disabled=busy||lastConn!=="live"||!!mine||COLORS.every(c=>S.picks[c.id]);
   $("drawBtn").textContent=mine?"You have "+byId[mine].name:"Draw my colour";
-  if(!busy&&mine){const d=$("disc");if(!d.style.background)d.style.background=byId[mine].hex;
-    if($("result").lastChild.textContent==="Ready")setResult("You got",byId[mine].name)}
-  if(!busy&&!mine&&$("result").lastChild&&$("result").firstChild.textContent!=="Drawing…")$("result").firstChild.textContent="Round "+S.round;
+  if(!busy){const d=$("disc");
+    if(mine){if(!d.style.background)d.style.background=byId[mine].hex;if($("result").lastChild.textContent==="Ready")setResult("You got",byId[mine].name)}
+    else{if($("result").lastChild.textContent!=="Ready"&&$("result").firstChild.textContent==="You got"){d.style.background="";setResult("Round "+S.round,"Ready")}
+      else $("result").firstChild.textContent="Round "+S.round}}
 
-  // players: everyone who joined, with their colour or "waiting"
   const owner={};for(const c in S.picks)owner[S.picks[c]]=c;
-  const pids=Object.keys(S.players).sort((a,b)=>(a===myPid?-1:b===myPid?1:0)||((S.players[b].online?1:0)-(S.players[a].online?1:0)));
-  const online=pids.filter(p=>S.players[p].online).length;
-  $("playersHead").textContent="Players · "+online+" here";
+  const pids=Object.keys(S.players).sort((a,b)=>(a===myPid?-1:b===myPid?1:0));
+  $("playersHead").textContent="Players · "+pids.length+" joined";
   const ul=$("players");ul.innerHTML="";
   for(const pid of pids){
     const pl=S.players[pid],c=owner[pid]?byId[owner[pid]]:null;
-    const li=document.createElement("li");if(!pl.online)li.className="off";
+    const li=document.createElement("li");
     li.innerHTML='<span class="dot"></span><span class="txt"><span class="who"><span class="nm"></span><span class="me"></span></span><span class="col"></span></span>';
     const dot=li.querySelector(".dot");if(c)dot.style.background=c.hex;else dot.classList.add("none");
     li.querySelector(".nm").textContent=String(pl.name||"Player");
-    li.querySelector(".me").textContent=pid===myPid?"you":"";
-    li.querySelector(".col").textContent=(c?c.name:"Waiting to draw")+(pl.online?"":" · left");
-    if(c&&(pid===myPid||isHost)){const b=document.createElement("button");b.type="button";b.className="x";b.textContent="Put back";
-      b.setAttribute("aria-label","Put back "+c.name);b.onclick=()=>{send({t:"putback",c:c.id});if(pid===myPid){$("disc").style.background="";setResult("Round "+S.round,"Ready")}};li.appendChild(b)}
+    li.querySelector(".me").textContent=pid===myPid?"you":(pid===S.creator?"started game":"");
+    li.querySelector(".col").textContent=c?c.name:"Waiting to draw";
+    if(c&&(pid===myPid||creator)){const b=document.createElement("button");b.type="button";b.className="x";b.textContent="Put back";
+      b.setAttribute("aria-label","Put back "+c.name);b.onclick=()=>act({t:"putback",pid:myPid,c:c.id});li.appendChild(b)}
     ul.appendChild(li)}
 
   const nr=$("newRound");nr.innerHTML="";
-  if(isHost){
+  if(creator){
     if(confirmNew){
       const s=document.createElement("span");s.className="sure";s.textContent="Clear all colours?";
       const y=document.createElement("button");y.type="button";y.className="danger";y.textContent="Yes, new round";
-      y.onclick=()=>{confirmNew=false;hostAct(myPid,{t:"newround"});$("disc").style.background="";setResult("Round "+S.round,"Ready");render()};
+      y.onclick=()=>{confirmNew=false;$("disc").style.background="";setResult("Round "+(S.round+1),"Ready");act({t:"newround",pid:myPid})};
       const n=document.createElement("button");n.type="button";n.textContent="Cancel";n.onclick=()=>{confirmNew=false;render()};
       nr.append(s,y,n)}
     else if(Object.keys(S.picks).length){const b=document.createElement("button");b.type="button";b.textContent="New round";b.onclick=()=>{confirmNew=true;render()};nr.append(b)}
@@ -376,9 +362,7 @@ function render(){
     d.querySelector(".tk").textContent=pid?String((S.players[pid]||{}).name||"Taken"):" ";
     board.appendChild(d)}
   $("count").textContent=free+" of "+COLORS.length+" left";
-  $("foot").textContent=isHost
-    ?"Keep this page open. Your phone hands out the colours, so no two players can get the same one. Only you can start a new round."
-    :"The host's phone hands out the colours, so no two players can get the same one.";
+  $("foot").textContent=(creator?"You started this game, so only you can start a new round. ":"")+"Every phone follows the same list of draws, so no two players can get the same colour.";
 }
 
 /* ---------- lobby ---------- */
@@ -386,13 +370,13 @@ function initLobby(){
   const n=ls.get("bb-name");if(n&&!$("nameInput").value)$("nameInput").value=n;
   const q=new URLSearchParams(location.search).get("join");
   if(q)$("codeInput").value=cleanCode(q);
-  const saved=ls.get("bb-host");const rb=$("resumeBtn");
-  if(saved&&saved.code){rb.hidden=false;rb.textContent="Resume game "+saved.code}else rb.hidden=true;
+  const saved=ls.get("bb-game");const rb=$("resumeBtn");
+  if(saved&&saved.code){rb.hidden=false;rb.textContent="Back to game "+saved.code}else rb.hidden=true;
 }
-$("hostBtn").onclick=()=>startHost(false);
-$("resumeBtn").onclick=()=>startHost(true);
-$("joinBtn").onclick=startJoin;
-$("codeInput").addEventListener("keydown",e=>{if(e.key==="Enter")startJoin()});
+$("hostBtn").onclick=()=>startGame(false);
+$("resumeBtn").onclick=()=>{const g=ls.get("bb-game");if(g){$("codeInput").value=g.code;joinGame()}};
+$("joinBtn").onclick=joinGame;
+$("codeInput").addEventListener("keydown",e=>{if(e.key==="Enter")joinGame()});
 $("codeInput").addEventListener("input",e=>{e.target.value=cleanCode(e.target.value)});
 $("drawBtn").onclick=draw;
 $("leaveBtn").onclick=leave;
@@ -401,7 +385,6 @@ $("copyBtn").onclick=async()=>{
   try{await navigator.clipboard.writeText(link);b.textContent="Link copied"}
   catch(e){b.textContent=link}
   setTimeout(()=>{b.textContent="Copy invite link"},2500)};
-if(typeof Peer==="undefined"){$("lobbyMsg").textContent="Couldn't load the game. Check your internet connection and reload.";$("hostBtn").disabled=$("joinBtn").disabled=true}
 initLobby();
 </script>
 </body>
