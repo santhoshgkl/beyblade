@@ -331,7 +331,9 @@ const myPid=ls.get("bb-pid")||rand(12); ls.set("bb-pid",myPid);
 let code=null, es=null, busy=false, confirmReset=false, lastConn="off", pollTimer=null, polling=false, pollAgain=false;
 let S=emptyState(), results={}, msgs=[], reconcileTimer=null, prev=null, justDrew=null, hold={};
 const SPIN_MS=1700;
-function emptyState(){return {round:0,players:{},picks:{},creator:null,found:false,open:false}}
+function emptyState(){return {round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{}}}
+/* who (other than pid) already uses this name in the game, ignoring capitals */
+const nameTaken=(st,name,pid)=>Object.keys(st.players).some(p=>p!==pid&&st.players[p].name.toLowerCase()===name.toLowerCase());
 const topic=()=>TOPIC_PREFIX+code;
 const isHost=()=>S.creator===myPid;
 const myColor=()=>Object.keys(S.picks).find(c=>S.picks[c]===myPid)||null;
@@ -385,10 +387,12 @@ function replay(list){
     if(!d||typeof d!=="object"||typeof d.pid!=="string")continue;
     const pid=d.pid.slice(0,40);
     if(d.t==="create"){if(!st.creator){st.creator=pid;st.found=true}}
-    else if(d.t==="hello"){st.players[pid]={name:cleanName(d.name)||"Player"}}
+    else if(d.t==="hello"){const nm=cleanName(d.name)||"Player";
+      if(nameTaken(st,nm,pid))st.clash[pid]=nm;            // same name already in this game: not allowed
+      else{st.players[pid]={name:nm};delete st.clash[pid]}}
     else if(d.t==="open"){if(pid===st.creator){st.open=true;if(st.round===0)st.round=1}}
     else if(d.t==="draw"){
-      if(!st.players[pid])st.players[pid]={name:cleanName(d.name)||"Player"};
+      if(!st.players[pid]){if(st.clash[pid])continue;const nm=cleanName(d.name)||"Player";if(nameTaken(st,nm,pid))continue;st.players[pid]={name:nm}}
       const have=Object.keys(st.picks).find(c=>st.picks[c]===pid);
       const free=COLORS.filter(c=>!st.picks[c.id]);
       const r=Number(d.r);
@@ -479,9 +483,13 @@ async function joinGame(c,name){
   $("joinBtn").disabled=false;$("joinBtn").textContent="Join game";
   if(lastConn!=="live"){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
   if(!S.found){code=null;$("joinMsg").textContent="No game found with code "+c+". Check the code with the host.";bad($("codeInput"));return}
+  if(nameTaken(S,name,myPid)){code=null;$("joinMsg").textContent=name+" is already in this game. Please use a different name, like "+name+" 2 or your surname.";bad($("joinName"));return}
+  // claim the name, then check nobody else took it at the same moment
+  try{await post({t:"hello",pid:myPid,name})}catch(e){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
+  for(let i=0;i<4;i++){await poll();if(S.players[myPid]||S.clash[myPid])break;await new Promise(r=>setTimeout(r,400))}
+  if(!S.players[myPid]){code=null;$("joinMsg").textContent=name+" was just taken by someone else. Please use a different name.";bad($("joinName"));return}
   ls.set("bb-game",{code});
   enterGame();
-  try{await post({t:"hello",pid:myPid,name})}catch(e){setStatus("bad","Offline")}
   tone(520,.1,"triangle",.06);setTimeout(()=>tone(780,.14,"triangle",.06),90);buzz(40);
   listen();poll();
 }
@@ -497,7 +505,9 @@ async function resume(){
   code=g.code;S=emptyState();prev=null;enterGame();setStatus("wait","Connecting");
   await poll();
   if(!S.found&&lastConn==="live")hint("This game has expired. Tap Leave and start or join a new one.",true);
-  if(!S.players[myPid]&&S.found){try{await post({t:"hello",pid:myPid,name:ls.get("bb-name")||"Player"})}catch(e){}}
+  if(!S.players[myPid]&&S.found){const nm=ls.get("bb-name")||"Player";
+    if(nameTaken(S,nm,myPid)){const c=code;stopListen();code=null;ls.del("bb-game");openJoin(c);$("joinMsg").textContent=nm+" is already in this game. Please use a different name.";return}
+    try{await post({t:"hello",pid:myPid,name:nm})}catch(e){}}
   listen();poll();
 }
 
