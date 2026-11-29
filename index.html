@@ -489,7 +489,13 @@ function render(){
       nr.append(s,btn("Yes, reset","danger",()=>{confirmReset=false;$("disc").style.background="";act({t:"resetrounds",pid:myPid})}),
         btn("Cancel","",()=>{confirmReset=false;render()}))}
     else{
-      if(S.open)nr.append(btn("New round","",()=>{confirmNew=true;render()}));
+      if(S.open){
+        const waiting=Object.keys(S.players).filter(p=>!Object.values(S.picks).includes(p)).length;
+        const nb=btn("New round","",()=>{confirmNew=true;render()});
+        if(waiting>0){nb.disabled=true;nb.title="Everyone must draw first";
+          const s=document.createElement("span");s.className="sure";s.textContent=waiting+(waiting===1?" player hasn't":" players haven't")+" drawn yet";nr.append(s)}
+        nr.append(nb);
+      }
       if(S.round>0)nr.append(btn("Reset rounds to 0","",()=>{confirmReset=true;render()}));
     }
   }
