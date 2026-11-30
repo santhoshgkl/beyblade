@@ -516,7 +516,7 @@ function replay(list){
       else if(!free.length)res[m.id]={err:"All colours are taken."};
       else if(!(r>=0&&r<1))res[m.id]={err:"Couldn't draw."};
       else{const c=free[Math.floor(r*free.length)];st.picks[c.id]=pid;res[m.id]={c:c.id}}}
-    else if(d.t==="newround"){if(pid===st.creator){st.round++;st.picks={};st.open=!!d.open}}
+    else if(d.t==="newround"){if(pid===st.creator&&(d.from===undefined||d.from===st.round)){st.round++;st.picks={};st.open=!!d.open}}
     else if(d.t==="resetrounds"){if(pid===st.creator){st.round=0;st.picks={};st.open=false}}
   }
   return [st,res];
@@ -563,6 +563,9 @@ async function post(obj){
   const r=await fetch(RELAY+"/"+topic(),{method:"POST",body:JSON.stringify(obj)});
   if(!r.ok)throw new Error("HTTP "+r.status);
   const j=await r.json().catch(()=>({}));
+  if(j&&j.id&&j.event==="message"&&typeof j.message==="string"&&!msgs.some(x=>x.id===j.id)){
+    msgs.push(j);const [st,res]=replay(msgs);apply(st,res);          // show the result now
+    clearTimeout(reconcileTimer);reconcileTimer=setTimeout(poll,2000)} // confirm order in the background
   return j.id||null;
 }
 function listen(){
@@ -656,7 +659,12 @@ async function draw(){
   else{hint(outcome.err,true);buzz(120)}
   busy=false;render();
 }
-async function act(obj){try{await post(obj);await poll()}catch(e){hint("Couldn't reach the server. Try again.",true)}}
+let pending=null;
+async function act(obj,label){
+  if(pending)return;                       // ignore extra taps while one is in flight
+  pending=label||"One moment…";hint("");render();buzz(20);
+  try{await post(obj)}catch(e){hint("Couldn't reach the server. Try again.",true)}
+  pending=null;render()}
 function enterGame(){show("game");hint("");$("disc").style.background="";justDrew=null;history.replaceState(null,"",location.pathname);render()}
 function kickedOut(){
   stopListen();ls.del("bb-game");const c=code;code=null;S=emptyState();prev=null;lastConn="off";confirmReset=false;
@@ -799,7 +807,7 @@ function render(){
   if(host&&S.round>0){
     if(confirmReset){$("toolsLbl").textContent="Reset rounds to 0 and clear colours?";
       const y=document.createElement("button");y.className="ghost danger";y.type="button";y.textContent="Yes, reset";
-      y.onclick=()=>{confirmReset=false;justDrew=null;act({t:"resetrounds",pid:myPid})};
+      y.onclick=()=>{confirmReset=false;justDrew=null;act({t:"resetrounds",pid:myPid},"Resetting…")};
       const no=document.createElement("button");no.className="ghost";no.type="button";no.textContent="Cancel";no.onclick=()=>{confirmReset=false;render()};
       ta.append(y,no)}
     else{$("toolsLbl").textContent="Host tools";
@@ -829,14 +837,15 @@ function render(){
   // the one big button: always the next thing to do
   const mb=$("mainBtn");let label="",enabled=false,onTap=null,h="",rip=false,ready=false;
   if(lastConn!=="live"){label=lastConn==="bad"?"Reconnecting…":"Connecting…"}
+  else if(pending){label=pending}
   else if(busy){label="Spinning…"}
   else if(host&&!S.open){const all=S.expect&&n>=S.expect;ready=n>=2&&(all||!S.expect);
-    label=n<2?"Waiting for bladers…":(S.expect&&!all?"Start anyway · "+n+" of "+S.expect:"Start the draw · "+n+" bladers");enabled=n>=2;onTap=()=>act({t:"open",pid:myPid});
+    label=n<2?"Waiting for bladers…":(S.expect&&!all?"Start anyway · "+n+" of "+S.expect:"Start the draw · "+n+" bladers");enabled=n>=2;onTap=()=>act({t:"open",pid:myPid},"Starting the draw…");
     h=n<2?"You need at least one other player.":(S.expect&&!all?(S.expect-n)+" still to join. You can start now or wait.":"Everyone gets a 3-2-1 countdown.")}
   else if(!host&&!S.open){label="Waiting for "+hostName();h="Your button unlocks when the draw starts."}
   else if(!mine){label="Draw my colour";enabled=true;onTap=draw;rip=true;h="Grab the handle and pull it all the way."}
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
-  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true})};h="Clears the colours and opens the next draw."}
+  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;mb.classList.toggle("ready",!!ready&&enabled);
   if(rip&&$("ripcord").hidden)resetRip(false);   // reset only when it first appears, never mid-pull
