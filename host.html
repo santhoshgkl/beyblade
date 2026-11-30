@@ -636,21 +636,61 @@ function revealTop(p){p.shown=true;p.flash=1;burst(p.x,p.y,p.hex,24,1.6);burst(p
   revealed.add(p.id);const by=byIdOf();const c=by[G.picks[p.id]];
   $("banner").hidden=false;const t=$("bannerText");t.textContent="";t.append(document.createTextNode(p.name+" →"));const i=document.createElement("i");i.style.background=c.hex;t.append(i,document.createTextNode(c.name));
   render()}
+/* Battle physics: random launches, a sloped bowl, attacks, real bounces and stamina.
+   Colours are already decided before this runs; this only changes how it looks. */
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function launchTops(list){const c=SZ/2,R=SZ*.46;
+  for(const p of list){
+    for(let tries=0;tries<40;tries++){const a=rnd(0,Math.PI*2),rad=R*rnd(.35,.82);p.x=c+Math.cos(a)*rad;p.y=c+Math.sin(a)*rad;
+      if(!list.some(q=>q!==p&&q.placed&&Math.hypot(q.x-p.x,q.y-p.y)<(q.r+p.r)*1.25))break}
+    p.placed=true;
+    const toC=Math.atan2(c-p.y,c-p.x)+rnd(-1.3,1.3),sp=SZ*rnd(.010,.022);   // aimed roughly inward, at random
+    p.vx=Math.cos(toC)*sp;p.vy=Math.sin(toC)*sp;
+    p.dir=Math.random()<.5?-1:1;p.spin=rnd(.45,.7)*p.dir;p.mass=rnd(.8,1.25);p.stamina=1;p.attack=rnd(25,90);p.wob=rnd(0,6)}}
+function stepBattle(dt,now,settling){const c=SZ/2,R=SZ*.46;
+  for(const p of tops){
+    // bowl slope pulls toward the centre, so paths swing across and cross
+    p.vx+=-(p.x-c)*.0011*dt;p.vy+=-(p.y-c)*.0011*dt;
+    // spin makes the path curve a little
+    const cu=.012*p.dir*dt*p.stamina,cs=Math.cos(cu),sn=Math.sin(cu),vx=p.vx*cs-p.vy*sn;p.vy=p.vx*sn+p.vy*cs;p.vx=vx;
+    // every so often, dart at the nearest opponent
+    p.attack-=dt;if(p.attack<=0&&!settling&&tops.length>1){let best=null,bd=1e9;for(const q of tops)if(q!==p){const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<bd){bd=d;best=q}}
+      if(best){const a=Math.atan2(best.y-p.y,best.x-p.x)+rnd(-.35,.35),k=SZ*rnd(.007,.014)*p.stamina;p.vx+=Math.cos(a)*k;p.vy+=Math.sin(a)*k}p.attack=rnd(35,110)}
+    // small random wobble
+    p.vx+=rnd(-1,1)*SZ*.0006*dt;p.vy+=rnd(-1,1)*SZ*.0006*dt;
+    // friction and stamina
+    const f=Math.pow(settling?.975:.993,dt);p.vx*=f;p.vy*=f;p.stamina=Math.max(.45,p.stamina-.0007*dt);
+    // keep moving: a spinning top never stops dead
+    const spd=Math.hypot(p.vx,p.vy),min=SZ*.0035*p.stamina*(settling?.4:1);
+    if(spd<min){const a=spd>0?Math.atan2(p.vy,p.vx):rnd(0,Math.PI*2);p.vx+=Math.cos(a+.6*p.dir)*min*.6;p.vy+=Math.sin(a+.6*p.dir)*min*.6}
+    p.x+=p.vx*dt;p.y+=p.vy*dt;p.ang+=p.spin*dt*(.6+.4*p.stamina);
+    if(p.flash>0)p.flash=Math.max(0,p.flash-.03*dt);
+    // stadium wall: bounce back with a spin kick along the rim
+    const d=Math.hypot(p.x-c,p.y-c);
+    if(d>R-p.r){const nx=(p.x-c)/d,ny=(p.y-c)/d,vn=p.vx*nx+p.vy*ny;
+      if(vn>0){const e=rnd(.75,.95);p.vx-=(1+e)*vn*nx;p.vy-=(1+e)*vn*ny;
+        const tk=SZ*.003*p.dir;p.vx+=-ny*tk;p.vy+=nx*tk;
+        if(vn>SZ*.004){burst(c+nx*R,c+ny*R,"#FFD27A",6,.8);if(now-lastClack>80){SFX.clash();lastClack=now}}}
+      p.x=c+nx*(R-p.r);p.y=c+ny*(R-p.r)}}
+  // top-on-top hits
+  for(let i=0;i<tops.length;i++)for(let j=i+1;j<tops.length;j++){const a=tops[i],b=tops[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),min=a.r+b.r;
+    if(d>0&&d<min){const nx=dx/d,ny=dy/d,ov=min-d,mt=a.mass+b.mass;
+      a.x-=nx*ov*b.mass/mt;a.y-=ny*ov*b.mass/mt;b.x+=nx*ov*a.mass/mt;b.y+=ny*ov*a.mass/mt;
+      const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
+      if(rv<0){const e=rnd(.85,1.15),J=-(1+e)*rv/(1/a.mass+1/b.mass);
+        a.vx-=J*nx/a.mass;a.vy-=J*ny/a.mass;b.vx+=J*nx/b.mass;b.vy+=J*ny/b.mass;
+        // spinning edges grind sideways on contact
+        const tx=-ny,ty=nx,g=SZ*.0025*(a.dir-b.dir===0?a.dir:1);a.vx-=tx*g;a.vy-=ty*g;b.vx+=tx*g;b.vy+=ty*g;
+        a.stamina=Math.max(.45,a.stamina-.01);b.stamina=Math.max(.45,b.stamina-.01);
+        if(-rv>SZ*.003){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",10,1.3);if(now-lastClack>60){SFX.clash();lastClack=now}}}}}}
 function battle(withSkip){
-  resize();tops=layout();sparks=[];nRevealed=0;
+  resize();tops=layout();for(const p of tops)p.placed=false;launchTops(tops);sparks=[];nRevealed=0;
   order=shuffled(tops.map((_,i)=>i));const gap=tops.length>8?520:780;at=order.map((_,k)=>(reduce?0:1700)+k*(reduce?0:gap));
   t0=performance.now();phase="battle";$("skipBtn").hidden=!withSkip||reduce;$("banner").hidden=true;
   SFX.launch();
   cancelAnimationFrame(raf);let last=0;
-  const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;const c=SZ/2,R=SZ*.46,el=now-t0;bowl();
-    for(const p of tops){const dx=p.x-c,dy=p.y-c,d=Math.hypot(dx,dy)||1;const done=phase==="settle";
-      p.vx+=(-dx*.0009+(-dy/d)*.05*(done?.35:1))*dt;p.vy+=(-dy*.0009+(dx/d)*.05*(done?.35:1))*dt;
-      if(!done&&Math.random()<.02){p.vx+=(Math.random()-.5)*SZ*.004;p.vy+=(Math.random()-.5)*SZ*.004}
-      p.vx*=Math.pow(.985,dt);p.vy*=Math.pow(.985,dt);p.x+=p.vx*dt;p.y+=p.vy*dt;p.ang+=p.spin*dt;if(p.flash>0)p.flash=Math.max(0,p.flash-.03*dt);
-      const d2=Math.hypot(p.x-c,p.y-c);if(d2>R-p.r){const nx=(p.x-c)/d2,ny=(p.y-c)/d2,vn=p.vx*nx+p.vy*ny;if(vn>0){p.vx-=1.8*vn*nx;p.vy-=1.8*vn*ny;burst(c+nx*R,c+ny*R,"#FFD27A",4,.6);if(now-lastClack>90){SFX.clash();lastClack=now}}p.x=c+nx*(R-p.r);p.y=c+ny*(R-p.r)}}
-    for(let i=0;i<tops.length;i++)for(let j=i+1;j<tops.length;j++){const a=tops[i],b=tops[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),min=a.r+b.r;
-      if(d>0&&d<min){const nx=dx/d,ny=dy/d,ov=(min-d)/2;a.x-=nx*ov;a.y-=ny*ov;b.x+=nx*ov;b.y+=ny*ov;const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
-        if(rv<0){const im=-1.6*rv/2;a.vx-=im*nx;a.vy-=im*ny;b.vx+=im*nx;b.vy+=im*ny;if(-rv>SZ*.004){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",8,1.2);if(now-lastClack>70){SFX.clash();lastClack=now}}}}}
+  const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;const el=now-t0;bowl();
+    stepBattle(dt,now,phase==="settle");
     while(phase==="battle"&&nRevealed<order.length&&el>=at[nRevealed]){revealTop(tops[order[nRevealed]]);nRevealed++}
     if(phase==="battle"&&nRevealed===order.length&&el>=at[at.length-1]+700){phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle"){phase="idle"}},4000)}
     for(const p of tops)drawTop(p);
