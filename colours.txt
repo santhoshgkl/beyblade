@@ -1,0 +1,30 @@
+# Beyblade colours
+#
+# One Beyblade per line:   Name, #colour-code
+#   - Add a line for a new Beyblade.
+#   - Delete its line to retire one.
+#   - Pick a colour code at https://htmlcolorcodes.com (6 characters after #).
+#   - Lines starting with # are notes and are ignored.
+# Changes apply to the next new game (a game already running keeps its list).
+
+Red, #E53935
+Green, #2E9D46
+Blue, #1E63D6
+Yellow, #FFD425
+Navy, #1C2A5A
+Lime, #A6E22E
+Cyan, #21D4E0
+Teal, #148F8A
+Plum, #8E4585
+Crimson, #B0102F
+Purple, #7B3FB8
+Lilac, #C8A2D8
+Purple Shark, #5F5277
+Black, #1B1B1F
+White, #FAFAFA
+Gold, #D4A72C
+Amber, #FFB000
+Mint, #98E6C4
+Grape, #5A2A82
+Violet, #8F5CF0
+Jade, #00A36C

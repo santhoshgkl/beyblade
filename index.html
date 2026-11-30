@@ -390,7 +390,8 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 
 <script src="qrcode.js"></script><!-- qrcode-generator 1.4.4 (MIT), kept in this repo -->
 <script>
-const COLORS=[
+/* Built-in list, used only if colours.txt can't be loaded. Edit colours.txt instead. */
+const DEFAULT_COLORS=[
  ["red","Red","#E53935"],["green","Green","#2E9D46"],["blue","Blue","#1E63D6"],["yellow","Yellow","#FFD425"],
  ["navy","Navy","#1C2A5A"],["lime","Lime","#A6E22E"],["cyan","Cyan","#21D4E0"],["teal","Teal","#148F8A"],
  ["plum","Plum","#8E4585"],["crimson","Crimson","#B0102F"],["purple","Purple","#7B3FB8"],["lilac","Lilac","#C8A2D8"],
@@ -398,7 +399,23 @@ const COLORS=[
  ["amber","Amber","#FFB000"],["mint","Mint","#98E6C4"],["grape","Grape","#5A2A82"],["violet","Violet","#8F5CF0"],
  ["jade","Jade","#00A36C"]
 ].map(([id,name,hex])=>({id,name,hex}));
-const byId=Object.fromEntries(COLORS.map(c=>[c.id,c]));
+const MAX_COLORS=40;
+const slug=n=>String(n).toLowerCase().replace(/[^a-z0-9]+/g,"").slice(0,30);
+const mapOf=list=>Object.fromEntries(list.map(c=>[c.id,c]));
+/* read colours.txt: one "Name, #RRGGBB" per line; lines starting with # are notes */
+function parseColours(text){const out=[],seen=new Set();
+  for(const raw of String(text).split(/\r?\n/)){const line=raw.trim();if(!line||line.startsWith("#"))continue;
+    const m=line.match(/^(.+?)[\s,]+(#[0-9a-fA-F]{6})\s*$/);if(!m)continue;
+    const name=m[1].replace(/[,\s]+$/,"").replace(/\s+/g," ").trim().slice(0,24),id=slug(name);
+    if(!id||seen.has(id))continue;seen.add(id);out.push({id,name,hex:m[2].toUpperCase()});if(out.length>=MAX_COLORS)break}
+  return out}
+/* the list a game uses travels inside the host's "create" message, so every phone agrees */
+function validColours(arr){if(!Array.isArray(arr))return null;const out=[],seen=new Set();
+  for(const e of arr.slice(0,MAX_COLORS)){if(!Array.isArray(e))continue;const id=slug(e[0]),name=String(e[1]||"").slice(0,24).trim(),hex=String(e[2]||"");
+    if(!id||!name||seen.has(id)||!/^#[0-9a-fA-F]{6}$/.test(hex))continue;seen.add(id);out.push({id,name,hex})}
+  return out.length>=2?out:null}
+let FILE_COLORS=null;                 // from colours.txt, used when this phone creates a game
+let COLORS=DEFAULT_COLORS, byId=mapOf(COLORS);   // the list of the game on screen
 /* Relay: ntfy.sh (free, no account). Every phone posts its moves to one topic and
    replays the same ordered list, so every phone computes the same result. */
 const RELAY=window.BB_RELAY||"https://ntfy.sh";
@@ -421,7 +438,7 @@ const myPid=ls.get("bb-pid")||rand(12); ls.set("bb-pid",myPid);
 let code=null, es=null, busy=false, confirmReset=false, lastConn="off", pollTimer=null, polling=false, pollAgain=false;
 let S=emptyState(), results={}, msgs=[], reconcileTimer=null, prev=null, justDrew=null, hold={};
 const SPIN_MS=1700;
-function emptyState(){return {round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{},expect:0,kicked:{}}}
+function emptyState(){return {colors:DEFAULT_COLORS,round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{},expect:0,kicked:{}}}
 /* who (other than pid) already uses this name in the game, ignoring capitals */
 const nameTaken=(st,name,pid)=>Object.keys(st.players).some(p=>p!==pid&&st.players[p].name.toLowerCase()===name.toLowerCase());
 const topic=()=>TOPIC_PREFIX+code;
@@ -475,16 +492,16 @@ function countdown(){if(reduce||cdBusy)return;cdBusy=true;
 
 /* ---------- the shared rules: replay every move in order ---------- */
 function replay(list){
-  const st=emptyState(),res={};
+  const st=emptyState(),res={};let cols=DEFAULT_COLORS,by=mapOf(cols);
   for(const m of list){
     let d;try{d=JSON.parse(m.message)}catch(e){continue}
     if(!d||typeof d!=="object"||typeof d.pid!=="string")continue;
     const pid=d.pid.slice(0,40);
-    if(d.t==="create"){if(!st.creator){st.creator=pid;st.found=true}}
+    if(d.t==="create"){if(!st.creator){st.creator=pid;st.found=true;const v=validColours(d.colors);if(v){cols=v;by=mapOf(v);st.colors=v}}}
     else if(d.t==="hello"){const nm=cleanName(d.name)||"Player";
       if(nameTaken(st,nm,pid))st.clash[pid]=nm;            // same name already in this game: not allowed
       else{st.players[pid]={name:nm};delete st.clash[pid];delete st.kicked[pid]}}
-    else if(d.t==="expect"){if(pid===st.creator){const x=Math.round(Number(d.n));if(x>=2&&x<=COLORS.length)st.expect=x}}
+    else if(d.t==="expect"){if(pid===st.creator){const x=Math.round(Number(d.n));if(x>=2&&x<=cols.length)st.expect=x}}
     else if(d.t==="kick"){const t=String(d.target||"").slice(0,40);
       if(pid===st.creator&&t&&t!==st.creator&&st.players[t]){delete st.players[t];st.kicked[t]=true;
         for(const c in st.picks)if(st.picks[c]===t)delete st.picks[c]}}
@@ -492,10 +509,10 @@ function replay(list){
     else if(d.t==="draw"){
       if(!st.players[pid]){if(st.clash[pid]||st.kicked[pid])continue;const nm=cleanName(d.name)||"Player";if(nameTaken(st,nm,pid))continue;st.players[pid]={name:nm}}
       const have=Object.keys(st.picks).find(c=>st.picks[c]===pid);
-      const free=COLORS.filter(c=>!st.picks[c.id]);
+      const free=cols.filter(c=>!st.picks[c.id]);
       const r=Number(d.r);
       if(!st.open)res[m.id]={err:"The host hasn't started the draw yet."};
-      else if(have)res[m.id]={err:"You already have "+byId[have].name+" this round."};
+      else if(have)res[m.id]={err:"You already have "+by[have].name+" this round."};
       else if(!free.length)res[m.id]={err:"All colours are taken."};
       else if(!(r>=0&&r<1))res[m.id]={err:"Couldn't draw."};
       else{const c=free[Math.floor(r*free.length)];st.picks[c.id]=pid;res[m.id]={c:c.id}}}
@@ -504,7 +521,7 @@ function replay(list){
   }
   return [st,res];
 }
-function apply(st,res){const before=prev;S=st;results=res;events(before,S);prev=JSON.parse(JSON.stringify(S));render()}
+function apply(st,res){const before=prev;S=st;results=res;COLORS=S.colors||DEFAULT_COLORS;byId=mapOf(COLORS);events(before,S);prev=JSON.parse(JSON.stringify(S));render()}
 
 /* fun reactions to what changed (skipped on first load) */
 function events(a,b){
@@ -572,7 +589,8 @@ async function createGame(){
   ls.set("bb-name",name);
   code=newCode();ls.set("bb-game",{code});
   S=emptyState();prev=null;enterGame();setStatus("wait","Connecting");
-  try{await post({t:"create",pid:myPid});await post({t:"hello",pid:myPid,name});await post({t:"expect",pid:myPid,n:expectPick})}
+  const list=FILE_COLORS||DEFAULT_COLORS;
+  try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex])});await post({t:"hello",pid:myPid,name});await post({t:"expect",pid:myPid,n:expectPick})}
   catch(e){setStatus("bad","Offline");hint("Couldn't create the game. Check your internet and try again.",true)}
   listen();poll();
 }
@@ -646,6 +664,7 @@ function kickedOut(){
   const kn=$("kickNotice");kn.textContent="The host removed you from game "+c+". If that was a mistake, ask them for the code and join again.";kn.hidden=false;buzz([100,60,100]);
 }
 function leave(){
+  COLORS=FILE_COLORS||DEFAULT_COLORS;byId=mapOf(COLORS);
   stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;lastConn="off";confirmReset=false;
   history.replaceState(null,"",location.pathname);initHome();show("home");
 }
@@ -866,6 +885,8 @@ function syncTheme(){const t=theme(),b=$("themeBtn");b.textContent=t==="light"?"
   const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==="light"?"#EEF1F8":"#0E1124"}
 $("themeBtn").onclick=()=>{const t=theme()==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",t);ls.set("bb-theme",t);syncTheme();render()};
 syncTheme();syncSound();initHome();
+fetch("colours.txt",{cache:"no-store"}).then(r=>r.ok?r.text():Promise.reject()).then(t=>{const list=parseColours(t);
+  if(list.length>=2){FILE_COLORS=list;if(!code){COLORS=list;byId=mapOf(list);expectPick=Math.min(expectPick,list.length);syncExpect()}}}).catch(()=>{});
 const invited=cleanCode(new URLSearchParams(location.search).get("join"));
 const saved=ls.get("bb-game");
 if(invited.length===4&&!(saved&&saved.code===invited))openJoin(invited);
