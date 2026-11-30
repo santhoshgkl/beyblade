@@ -723,6 +723,8 @@ function quickReveal(){
   raf=requestAnimationFrame(step);
 }
 
+/* laptops and landscape tablets get a launch button instead of the ripcord slider */
+const BIG=matchMedia("(min-width: 900px) and (orientation: landscape) and (min-height: 500px)");
 /* ---------- ripcord: pull the handle to the end to draw ---------- */
 let confirmKick=null;
 const rc=$("ripcord"),rh=$("ripHandle"),rf=$("ripFill");let ripX=0,ripDrag=null;
@@ -837,6 +839,7 @@ function render(){
   else if(!G.spun){rip=true;h="Pull the ripcord to give all "+n+" bladers a colour."}
   else if(locked){label="All "+G.plan+" round"+(G.plan===1?"":"s")+" played";h="Add a round in the scoreboard to keep playing."}
   else{label="Start round "+(G.round+1);enabled=true;onTap=()=>{G.round++;G.picks={};G.spun=false;save();buzz(20);arenaIdle();render()};h="Clears the colours so you can spin again."}
+  if(rip&&BIG.matches){rip=false;label="Let it rip!";enabled=true;onTap=draw;h="Click the button to launch all "+n+" bladers."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;
   if(rip&&$("ripcord").hidden)resetRip(false);mb.hidden=rip;$("ripcord").hidden=!rip;
   if(!$("hint").classList.contains("err"))hint(h);
@@ -852,6 +855,7 @@ $("endYes").onclick=()=>{confirmEnd=false;SFX.whirr.stop(true);cancelAnimationFr
 syncTheme();syncSound();
 fetch("colours.txt",{cache:"no-store"}).then(r=>r.ok?r.text():Promise.reject()).then(t=>{const list=parseColours(t);if(list.length>=2){FILE_COLORS=list;if(!G){COLORS=list;syncCount()}}}).catch(()=>{});
 initSetup();wideLayout("game",["arena","modeWrap","tilesSec"]);
+if(BIG.addEventListener)BIG.addEventListener("change",()=>render());else BIG.addListener(()=>render());
 </script>
 </body>
 </html>

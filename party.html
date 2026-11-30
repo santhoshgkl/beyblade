@@ -785,6 +785,8 @@ async function copyInvite(b){const label=b.textContent;
   catch(e){b.textContent=inviteLink()}
   setTimeout(()=>{b.textContent=label},2200)}
 
+/* laptops and landscape tablets get a launch button instead of the ripcord slider */
+const BIG=matchMedia("(min-width: 900px) and (orientation: landscape) and (min-height: 500px)");
 /* ---------- ripcord: pull the handle to the end to draw ---------- */
 let confirmKick=null;
 const rc=$("ripcord"),rh=$("ripHandle"),rf=$("ripFill");let ripX=0,ripDrag=null;
@@ -1050,6 +1052,7 @@ function render(){
   else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
   else if(S.plan&&S.round>=S.plan){label="Game complete!";h="See the final standings in the scoreboard."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
+  if(rip&&BIG.matches){rip=false;label="Let it rip!";enabled=true;onTap=draw;h="Click the button to launch your blade."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;mb.classList.toggle("ready",!!ready&&enabled);
   if(rip&&$("ripcord").hidden)resetRip(false);   // reset only when it first appears, never mid-pull
   mb.hidden=rip;$("ripcord").hidden=!rip;
@@ -1099,6 +1102,7 @@ function syncTheme(){const t=theme(),b=$("themeBtn");b.textContent=t==="light"?"
   const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==="light"?"#EEF1F8":"#0E1124"}
 $("themeBtn").onclick=()=>{const t=theme()==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",t);ls.set("bb-theme",t);syncTheme();render()};
 syncTheme();syncSound();initHome();wideLayout("game",["stage","tilesSec"]);
+if(BIG.addEventListener)BIG.addEventListener("change",()=>render());else BIG.addListener(()=>render());
 fetch("colours.txt",{cache:"no-store"}).then(r=>r.ok?r.text():Promise.reject()).then(t=>{const list=parseColours(t);
   if(list.length>=2){FILE_COLORS=list;if(!code){COLORS=list;byId=mapOf(list);expectPick=Math.min(expectPick,list.length);syncExpect()}}}).catch(()=>{});
 const invited=cleanCode(new URLSearchParams(location.search).get("join"));
