@@ -530,15 +530,18 @@ function events(a,b){
   for(const pid in a.players)if(!b.players[pid]&&b.kicked[pid]&&pid!==myPid)toast(a.players[pid].name+" was removed");
   if(b.kicked[myPid]&&!a.kicked[myPid]){kickedOut();return}
   // countdown only when the first draw opens (round 1); new rounds start straight away
-  if(b.open&&!a.open&&b.round===1)countdown();
+  if(b.open&&!a.open&&b.round===1&&a.round===0&&counted!==code+":"+b.round+":"+resets){counted=code+":"+b.round+":"+resets;countdown()}
+  if(b.round===0&&a.round!==0)resets++;
   if(b.round!==a.round){justDrew=null;tilesSeen.clear();if(b.round===0)toast("Rounds reset to 0")}
   for(const c in b.picks){const pid=b.picks[c];if(a.picks[c]!==pid&&pid!==myPid&&!hold[c+pid]){
     hold[c+pid]=Date.now()+SPIN_MS;
     setTimeout(()=>{if(S.picks[c]===pid){toast(nameOf(pid)+" got "+byId[c].name,byId[c].hex);tone(990,.08,"triangle",.04)}render()},SPIN_MS+50)}}
   const n=Object.keys(b.players).length,drawn=Object.keys(b.picks).length;
-  if(b.open&&n>1&&drawn===n&&Object.keys(a.picks).length<n){const r=b.round;setTimeout(()=>{
+  if(b.open&&n>1&&drawn===n&&Object.keys(a.picks).length<n&&celebrated!==code+":"+b.round){const r=b.round;celebrated=code+":"+r;
+    celebrateUntil=Date.now()+SPIN_MS+1100;setTimeout(render,SPIN_MS+1150);   // Start round appears after the celebration
+    setTimeout(()=>{
     // celebrate only if that round is still on screen and complete (not after Start round / reset)
-    if(!code||S.round!==r||!S.open||Object.keys(S.picks).length!==Object.keys(S.players).length)return;
+    if(!code||pending||S.round!==r||!S.open||Object.keys(S.picks).length!==Object.keys(S.players).length)return;
     confetti(Object.keys(S.picks).map(c=>byId[c].hex),220);
     [660,880,1320].forEach((f,i)=>setTimeout(()=>tone(f,.22,"square",.05),i*120));toast("Everyone has a colour!")},SPIN_MS+400)}
 }
@@ -552,7 +555,10 @@ async function poll(){
     const r=await fetch(RELAY+"/"+topic()+"/json?poll=1&since=all",{cache:"no-store"});
     if(!r.ok)throw new Error("HTTP "+r.status);
     const txt=await r.text();
-    msgs=txt.split("\n").filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(m=>m&&m.event==="message");
+    const got=txt.split("\n").filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(m=>m&&m.event==="message");
+    const have=new Set(got.map(m=>m.id)),missing=msgs.filter(m=>!have.has(m.id));
+    if(missing.length)got.push(...missing);          // never drop moves we've already seen (a slow, stale check)
+    msgs=got;
     const [st,res]=replay(msgs);apply(st,res);
     setStatus("live","Live");
   }catch(e){setStatus("bad","Offline")}
@@ -591,7 +597,7 @@ async function createGame(){
   if(!name){$("hostMsg").textContent="Type your name first.";bad($("hostName"));return}
   ls.set("bb-name",name);
   code=newCode();ls.set("bb-game",{code});
-  S=emptyState();prev=null;enterGame();setStatus("wait","Connecting");
+  S=emptyState();prev=null;msgs=[];enterGame();setStatus("wait","Connecting");
   const list=FILE_COLORS||DEFAULT_COLORS;
   try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex])});await post({t:"hello",pid:myPid,name});await post({t:"expect",pid:myPid,n:expectPick})}
   catch(e){setStatus("bad","Offline");hint("Couldn't create the game. Check your internet and try again.",true)}
@@ -602,7 +608,7 @@ async function createGame(){
 async function joinGame(c,name){
   $("joinMsg").textContent="";hideSugs();
   ls.set("bb-name",name);
-  code=c;S=emptyState();prev=null;
+  code=c;S=emptyState();prev=null;msgs=[];
   $("joinBtn").disabled=true;$("joinBtn").textContent="Joining…";
   await poll();
   $("joinBtn").disabled=false;$("joinBtn").textContent="Join game";
@@ -627,7 +633,7 @@ function joinFromForm(){
 }
 async function resume(){
   const g=ls.get("bb-game");if(!g)return;
-  code=g.code;S=emptyState();prev=null;enterGame();setStatus("wait","Connecting");
+  code=g.code;S=emptyState();prev=null;msgs=[];enterGame();setStatus("wait","Connecting");
   await poll();
   if(!S.found&&lastConn==="live")hint("This game has expired. Tap Leave and start or join a new one.",true);
   if(!S.players[myPid]&&S.found){const nm=ls.get("bb-name")||"Player";
@@ -667,13 +673,13 @@ async function act(obj,label){
   pending=null;render()}
 function enterGame(){show("game");hint("");$("disc").style.background="";justDrew=null;history.replaceState(null,"",location.pathname);render()}
 function kickedOut(){
-  stopListen();ls.del("bb-game");const c=code;code=null;S=emptyState();prev=null;lastConn="off";confirmReset=false;
+  stopListen();ls.del("bb-game");const c=code;code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;
   history.replaceState(null,"",location.pathname);initHome();show("home");
   const kn=$("kickNotice");kn.textContent="The host removed you from game "+c+". If that was a mistake, ask them for the code and join again.";kn.hidden=false;buzz([100,60,100]);
 }
 function leave(){
   COLORS=FILE_COLORS||DEFAULT_COLORS;byId=mapOf(COLORS);
-  stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;lastConn="off";confirmReset=false;
+  stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;
   history.replaceState(null,"",location.pathname);initHome();show("home");
 }
 function inviteLink(){return location.origin+location.pathname+"?join="+code}
@@ -845,6 +851,7 @@ function render(){
   else if(!host&&!S.open){label="Waiting for "+hostName();h="Your button unlocks when the draw starts."}
   else if(!mine){label="Draw my colour";enabled=true;onTap=draw;rip=true;h="Grab the handle and pull it all the way."}
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
+  else if(host&&Date.now()<celebrateUntil){label="Round complete!";h="Next round in a moment…"}
   else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;mb.classList.toggle("ready",!!ready&&enabled);
@@ -852,7 +859,7 @@ function render(){
   mb.hidden=rip;$("ripcord").hidden=!rip;
   if(!$("hint").classList.contains("err"))hint(h);
 }
-const tilesSeen=new Set();let revealPlayed="";
+const tilesSeen=new Set();let celebrated="",celebrateUntil=0,counted="",resets=0;let revealPlayed="";
 
 /* ---------- home ---------- */
 function initHome(){
