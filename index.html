@@ -359,6 +359,12 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <button class="ghost" type="button" id="leaveBtn">Leave</button>
     </div>
 
+    <div class="notice" id="leaveConfirm" hidden style="display:flex;flex-direction:column;gap:10px">
+      <b>End the game for everyone?</b>
+      <span style="color:var(--muted)">You're the host. If you leave, every player is sent back to the home screen and the scoreboard is closed.</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="ghost danger" type="button" id="endYes">End game and leave</button><button class="ghost" type="button" id="endNo">Stay</button></div>
+    </div>
+
     <div class="card invite" id="inviteCard" hidden>
       <h3>Invite your bladers</h3>
       <div class="qr" id="qrBox" hidden></div>
@@ -396,7 +402,15 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <div class="sechead"><h3>Scoreboard</h3><span class="count" id="scoreRound"></span></div>
       <div class="final" id="finalBox" hidden></div>
       <div class="scroll"><table id="scoreTable"></table></div>
-      <div class="foot"><small id="scoreHint"></small><button class="ghost" type="button" id="addRound" hidden>+ Add a round</button></div>
+      <div class="foot"><small id="scoreHint"></small>
+        <span style="display:flex;flex-direction:column;gap:6px;align-items:stretch">
+          <button class="ghost" type="button" id="addRound" hidden>+ Add a round</button>
+          <button class="ghost" type="button" id="removeRound" hidden>− Remove a round</button>
+        </span></div>
+      <div class="notice" id="removeConfirm" hidden style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <span id="removeText"></span>
+        <span style="display:flex;gap:8px"><button class="ghost danger" type="button" id="removeYes">Remove</button><button class="ghost" type="button" id="removeNo">Cancel</button></span>
+      </div>
     </div>
 
     <div class="tools" id="tools" hidden>
@@ -473,7 +487,7 @@ const myPid=ls.get("bb-pid")||rand(12); ls.set("bb-pid",myPid);
 let code=null, es=null, busy=false, confirmReset=false, lastConn="off", pollTimer=null, polling=false, pollAgain=false;
 let S=emptyState(), results={}, msgs=[], reconcileTimer=null, prev=null, justDrew=null, hold={};
 const SPIN_MS=1700;
-function emptyState(){return {colors:DEFAULT_COLORS,round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{},expect:0,kicked:{},plan:0,scores:{}}}
+function emptyState(){return {colors:DEFAULT_COLORS,round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{},expect:0,kicked:{},plan:0,scores:{},ended:false}}
 /* who (other than pid) already uses this name in the game, ignoring capitals */
 const nameTaken=(st,name,pid)=>Object.keys(st.players).some(p=>p!==pid&&st.players[p].name.toLowerCase()===name.toLowerCase());
 const topic=()=>TOPIC_PREFIX+code;
@@ -537,6 +551,7 @@ function replay(list){
       if(nameTaken(st,nm,pid))st.clash[pid]=nm;            // same name already in this game: not allowed
       else{st.players[pid]={name:nm};delete st.clash[pid];delete st.kicked[pid]}}
     else if(d.t==="expect"){if(pid===st.creator){const x=Math.round(Number(d.n));if(x>=2&&x<=cols.length)st.expect=x}}
+    else if(d.t==="end"){if(pid===st.creator)st.ended=true}
     else if(d.t==="kick"){const t=String(d.target||"").slice(0,40);
       if(pid===st.creator&&t&&t!==st.creator&&st.players[t]){delete st.players[t];st.kicked[t]=true;
         for(const c in st.picks)if(st.picks[c]===t)delete st.picks[c]}}
@@ -567,6 +582,7 @@ function events(a,b){
   for(const pid in b.players)if(!a.players[pid]&&pid!==myPid){toast(nameOf(pid)+" joined");tone(660,.1,"triangle",.05)}
   for(const pid in a.players)if(!b.players[pid]&&b.kicked[pid]&&pid!==myPid)toast(a.players[pid].name+" was removed");
   if(b.kicked[myPid]&&!a.kicked[myPid]){kickedOut();return}
+  if(b.ended&&!a.ended&&b.creator!==myPid){gameOver(nameOf(b.creator));return}
   // countdown only when the first draw opens (round 1); new rounds start straight away
   if(b.open&&!a.open&&b.round===1&&a.round===0&&counted!==code+":"+b.round+":"+resets){counted=code+":"+b.round+":"+resets;countdown()}
   if(b.round===0&&a.round!==0)resets++;
@@ -652,6 +668,7 @@ async function joinGame(c,name){
   $("joinBtn").disabled=false;$("joinBtn").textContent="Join game";
   if(lastConn!=="live"){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
   if(!S.found){code=null;$("joinMsg").textContent="No game found with code "+c+". Check the code with the host.";bad($("codeInput"));return}
+  if(S.ended){code=null;$("joinMsg").textContent="Game "+c+" has ended. Ask the host for the new code.";bad($("codeInput"));return}
   if(nameTaken(S,name,myPid)){$("joinMsg").textContent=name+" is already in this game. Pick a different name.";showSugs(name);code=null;bad($("joinName"));return}
   // claim the name, then check nobody else took it at the same moment
   try{await post({t:"hello",pid:myPid,name})}catch(e){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
@@ -674,6 +691,7 @@ async function resume(){
   code=g.code;S=emptyState();prev=null;msgs=[];enterGame();setStatus("wait","Connecting");
   await poll();
   if(!S.found&&lastConn==="live")hint("This game has expired. Tap Leave and start or join a new one.",true);
+  if(S.ended&&S.creator!==myPid){gameOver(nameOf(S.creator));return}
   if(!S.players[myPid]&&S.found){const nm=ls.get("bb-name")||"Player";
     if(nameTaken(S,nm,myPid)){const c=code;stopListen();code=null;ls.del("bb-game");openJoin(c);$("joinMsg").textContent=nm+" is already in this game. Please use a different name.";return}
     try{await post({t:"hello",pid:myPid,name:nm})}catch(e){}}
@@ -710,11 +728,18 @@ async function act(obj,label){
   try{await post(obj)}catch(e){hint("Couldn't reach the server. Try again.",true)}
   pending=null;render()}
 function enterGame(){show("game");hint("");$("disc").style.background="";justDrew=null;history.replaceState(null,"",location.pathname);render()}
-function kickedOut(){
-  stopListen();ls.del("bb-game");const c=code;code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;
+function exitWith(text){
+  stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;confirmLeave=false;
   history.replaceState(null,"",location.pathname);initHome();show("home");
-  const kn=$("kickNotice");kn.textContent="The host removed you from game "+c+". If that was a mistake, ask them for the code and join again.";kn.hidden=false;buzz([100,60,100]);
+  const kn=$("kickNotice");kn.textContent=text;kn.hidden=false;buzz([100,60,100]);tone(440,.18,"triangle",.07);setTimeout(()=>tone(330,.3,"triangle",.07),160);
+  setTimeout(()=>kn.scrollIntoView({block:"center"}),50);
 }
+function kickedOut(){exitWith("The host removed you from game "+code+". If that was a mistake, ask them for the code and join again.")}
+function gameOver(host){exitWith((host||"The host")+" ended game "+code+". Thanks for playing! Join or start a new game below.")}
+let confirmLeave=false;
+async function hostLeave(){$("endYes").disabled=true;$("endYes").textContent="Ending…";
+  try{await post({t:"end",pid:myPid})}catch(e){}
+  $("endYes").disabled=false;$("endYes").textContent="End game and leave";confirmLeave=false;leave()}
 function leave(){
   COLORS=FILE_COLORS||DEFAULT_COLORS;byId=mapOf(COLORS);
   stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;
@@ -735,7 +760,9 @@ function resetRip(anim){rc.classList.toggle("snap",!!anim);setRip(0);rf.style.wi
 function fire(){rc.classList.add("snap");setRip(ripMax());tone(220,.5,"sawtooth",.06,1400);buzz([40,30,90]);setTimeout(()=>draw(),120)}
 rh.addEventListener("pointerdown",e=>{if(busy)return;e.preventDefault();rh.setPointerCapture(e.pointerId);rc.classList.remove("snap");ripDrag={start:e.clientX-ripX,last:0};audio()});
 rh.addEventListener("pointermove",e=>{if(!ripDrag)return;setRip(e.clientX-ripDrag.start);
-  const step=Math.floor(ripX/24);if(step!==ripDrag.last){ripDrag.last=step;tone(900+step*30,.02,"square",.02)}});
+  const step=Math.floor(ripX/24);if(step!==ripDrag.last){ripDrag.last=step;tone(900+step*30,.02,"square",.02)}
+  if(ripX>=ripMax()-2){ripDrag=null;try{rh.releasePointerCapture(e.pointerId)}catch(_){}fire()}});   // reached the end: launch now
+rh.addEventListener("lostpointercapture",()=>{if(ripDrag)ripEnd()});
 const ripEnd=()=>{if(!ripDrag)return;const done=ripX>=ripMax()*.85;ripDrag=null;if(done)fire();else{resetRip(true);if(ripX<4)hint("Pull the handle all the way to the right.")}};
 rh.addEventListener("pointerup",ripEnd);rh.addEventListener("pointercancel",ripEnd);
 rc.addEventListener("keydown",e=>{if((e.key==="Enter"||e.key===" ")&&!busy){e.preventDefault();fire()}});
@@ -755,7 +782,7 @@ syncExpect();
 let planPick=Math.max(1,Math.min(99,Number(ls.get("bb-plan"))||5));
 function syncPlan(){$("planNum").textContent=planPick;$("planMinus").disabled=planPick<=1;$("planPlus").disabled=planPick>=99;
   for(const q of $("planQuick").children)q.setAttribute("aria-pressed",String(+q.dataset.n===planPick));ls.set("bb-plan",planPick)}
-for(const n of [3,5,10]){const b=document.createElement("button");b.type="button";b.dataset.n=n;b.textContent=n;b.onclick=()=>{planPick=n;syncPlan()};$("planQuick").appendChild(b)}
+for(const n of [5,11,21]){const b=document.createElement("button");b.type="button";b.dataset.n=n;b.textContent=n;b.onclick=()=>{planPick=n;syncPlan()};$("planQuick").appendChild(b)}
 $("planMinus").onclick=()=>{planPick=Math.max(1,planPick-1);syncPlan()};
 $("planPlus").onclick=()=>{planPick=Math.min(99,planPick+1);syncPlan()};
 syncPlan();
@@ -767,6 +794,10 @@ const scoreOf=(r,pid)=>{const k=r+":"+pid;if(k in scoreWant)return scoreWant[k];
 function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);const k=r+":"+pid;scoreWant[k]=v;renderScore();buzz(10);
   const c=code;scoreQueue=scoreQueue.then(()=>c===code?post({t:"score",pid:myPid,target:pid,round:r,v}):null).catch(()=>hint("Couldn't save a score. Check your internet.",true))}
 function settleScores(){for(const k in scoreWant){const [r,pid]=k.split(":");if(((S.scores[r]&&S.scores[r][pid])||0)===scoreWant[k])delete scoreWant[k]}}
+let confirmRemove=false;
+$("removeRound").onclick=()=>{confirmRemove=true;renderScore()};
+$("removeNo").onclick=()=>{confirmRemove=false;renderScore()};
+$("removeYes").onclick=()=>{confirmRemove=false;if(S.plan>Math.max(1,S.round))post({t:"plan",pid:myPid,n:S.plan-1}).catch(()=>hint("Couldn't remove the round. Try again.",true));buzz(20);renderScore()};
 $("addRound").onclick=()=>{if(!S.plan)return;post({t:"plan",pid:myPid,n:S.plan+1}).catch(()=>hint("Couldn't add a round. Try again.",true));buzz(20)};
 
 function renderScore(){
@@ -820,6 +851,12 @@ function renderScore(){
     line.textContent=ranked.map((p,i)=>{if(totals[p]!==prevT){place=i;prevT=totals[p]}return (medals[place]||(place+1)+".")+" "+nameOf(p)+" "+totals[p]}).join("   ");
     fb.appendChild(line)}
   $("addRound").hidden=!host;
+  const canRemove=S.plan>Math.max(1,S.round);
+  $("removeRound").hidden=!host;$("removeRound").disabled=!canRemove;
+  $("removeRound").title=canRemove?"":"Rounds already played can't be removed.";
+  if(!canRemove)confirmRemove=false;
+  $("removeConfirm").hidden=!(host&&confirmRemove);
+  $("removeText").textContent="Remove round "+S.plan+"? The game will have "+(S.plan-1)+" round"+(S.plan-1===1?"":"s")+".";
   $("scoreHint").textContent=host?(S.round?"Tap a round's name to edit it.":"Scores open when round 1 starts."):"The host keeps score.";
 }
 
@@ -850,6 +887,7 @@ function render(){
   for(const c in S.picks){const pid=S.picks[c];if(pid===myPid&&busy)continue;if(hold[c+pid]&&hold[c+pid]>now)continue;shown[c]=pid}
   const pids=Object.keys(S.players), n=pids.length, drawn=Object.keys(shown).length;
   const taken=new Set(Object.values(shown)), waiting=pids.filter(p=>!taken.has(p)&&!(p===myPid&&busy));
+  $("leaveConfirm").hidden=!(host&&confirmLeave);
   $("codeBig").textContent=code;$("roleLbl").textContent=host?"You're the host · code":"Game code";
   $("roundPill").textContent="Round "+S.round;
 
@@ -1001,7 +1039,9 @@ $("joinBtn").onclick=joinFromForm;
 $("codeInput").addEventListener("input",e=>{e.target.value=cleanCode(e.target.value);e.target.classList.remove("bad");if(e.target.value.length===4)$("joinName").focus()});
 $("codeInput").addEventListener("keydown",e=>{if(e.key==="Enter")$("joinName").focus()});
 $("joinName").addEventListener("keydown",e=>{if(e.key==="Enter")joinFromForm()});
-$("leaveBtn").onclick=leave;
+$("leaveBtn").onclick=()=>{if(isHost()&&code){confirmLeave=true;render();$("leaveConfirm").scrollIntoView({block:"center",behavior:reduce?"auto":"smooth"})}else leave()};
+$("endYes").onclick=hostLeave;
+$("endNo").onclick=()=>{confirmLeave=false;render()};
 $("copyBtn").onclick=e=>copyInvite(e.currentTarget);
 $("copyBtn2").onclick=e=>copyInvite(e.currentTarget);
 $("qrToggle").onclick=()=>{qrMiniOpen=!qrMiniOpen;render()};
