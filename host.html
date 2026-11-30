@@ -381,9 +381,9 @@ input.bad{border-color:var(--bad);animation:shake .35s}
     <div class="seg-wrap" id="modeWrap">
       <div class="lbl">How should this spin be revealed?</div>
       <div class="seg" id="modeSeg">
-        <button type="button" data-mode="battle" aria-pressed="false">Battle<small>tops clash, one by one</small></button>
+        <button type="button" data-mode="battle" aria-pressed="false">Battle<small>5-second colour battle</small></button>
         <button type="button" data-mode="quick" aria-pressed="false">Quick<small>all at once</small></button>
-        <button type="button" data-mode="skip" aria-pressed="false">Battle + Skip<small>skip any time</small></button>
+        <button type="button" data-mode="skip" aria-pressed="false">Battle + Skip<small>end it any time</small></button>
       </div>
     </div>
 
@@ -685,21 +685,22 @@ function stepBattle(dt,now,settling){const c=SZ/2,R=SZ*.46;
         if(-rv>SZ*.003){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",10,1.3);if(now-lastClack>60){SFX.clash();lastClack=now}}}}}}
 function battle(withSkip){
   resize();tops=layout();for(const p of tops)p.placed=false;launchTops(tops);sparks=[];nRevealed=0;
-  order=shuffled(tops.map((_,i)=>i));const gap=tops.length>8?520:780;at=order.map((_,k)=>(reduce?0:1700)+k*(reduce?0:gap));
+  // colours are shown from the very first second; the battle runs for about 5 seconds
+  for(const p of tops){p.shown=true;revealed.add(p.id)}
+  const BATTLE_MS=reduce?0:5000;
   t0=performance.now();phase="battle";$("skipBtn").hidden=!withSkip||reduce;$("banner").hidden=true;
-  SFX.launch();
+  SFX.launch();render();
   cancelAnimationFrame(raf);let last=0;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;const el=now-t0;bowl();
     stepBattle(dt,now,phase==="settle");
-    while(phase==="battle"&&nRevealed<order.length&&el>=at[nRevealed]){revealTop(tops[order[nRevealed]]);nRevealed++}
-    if(phase==="battle"&&nRevealed===order.length&&el>=at[at.length-1]+700){phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle"){phase="idle"}},4000)}
+    if(phase==="battle"&&el>=BATTLE_MS){phase="settle";for(const p of tops)p.flash=1;finishSpin();setTimeout(()=>{if(phase==="settle"){phase="idle"}},4000)}
     for(const p of tops)drawTop(p);
     for(const s of sparks){s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.94;s.vy*=.94;s.life-=.035*dt;if(s.life>0){ctx.globalAlpha=s.life;ctx.fillStyle=s.col;ctx.fillRect(s.x-1.5,s.y-1.5,3,3)}}
     ctx.globalAlpha=1;sparks=sparks.filter(s=>s.life>0);
     if(phase!=="idle")raf=requestAnimationFrame(step);else{raf=0}};
   raf=requestAnimationFrame(step);
 }
-$("skipBtn").onclick=()=>{if(phase!=="battle")return;while(nRevealed<order.length){revealTop(tops[order[nRevealed]]);nRevealed++}phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle")phase="idle"},3000)};
+$("skipBtn").onclick=()=>{if(phase!=="battle")return;phase="settle";for(const p of tops)p.flash=1;finishSpin();setTimeout(()=>{if(phase==="settle")phase="idle"},3000)};
 function quickReveal(){
   resize();tops=layout();sparks=[];nRevealed=0;$("banner").hidden=true;$("skipBtn").hidden=true;
   SFX.launch();cancelAnimationFrame(raf);phase="quick";t0=performance.now();let last=0;
@@ -826,7 +827,7 @@ function render(){
   $("count").textContent=free+" of "+G.colors.length+" left";
   // the one action at the bottom
   const mb=$("mainBtn");let label="",enabled=false,onTap=null,h="",rip=false;
-  if(busy){label="Spinning…";h=mode==="skip"?"Tap Skip to results on the stadium to jump ahead.":""}
+  if(busy){label="Battling…";h=mode==="skip"?"Tap Skip to results on the stadium to end the battle.":(mode==="battle"?"Watch your colour battle!":"")}
   else if(!G.spun){rip=true;h="Pull the ripcord to give all "+n+" bladers a colour."}
   else if(locked){label="All "+G.plan+" round"+(G.plan===1?"":"s")+" played";h="Add a round in the scoreboard to keep playing."}
   else{label="Start round "+(G.round+1);enabled=true;onTap=()=>{G.round++;G.picks={};G.spun=false;save();buzz(20);arenaIdle();render()};h="Clears the colours so you can spin again."}
