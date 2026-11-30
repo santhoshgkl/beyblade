@@ -221,6 +221,30 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .tile .confirm button{padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:.85rem}
 .notice{background:var(--panel);border:1px solid var(--bad);border-radius:16px;padding:12px 14px;font-size:.9rem}
 
+/* scoreboard: players across, rounds down, totals at the bottom */
+.score{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.score .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -4px;padding:0 4px}
+.score table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums}
+.score th,.score td{padding:8px 6px;text-align:center;white-space:nowrap}
+.score thead th{font-size:.82rem;font-weight:700;color:var(--ink);border-bottom:1px solid var(--line);max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.score thead th .sw{display:block;width:12px;height:12px;border-radius:50%;margin:0 auto 4px;box-shadow:0 0 0 1px rgba(127,127,127,.4)}
+.score th.rl,.score td.rl{position:sticky;left:0;background:var(--panel);text-align:left;font-weight:600;color:var(--muted);font-size:.85rem;z-index:1}
+.score td.rl button{all:unset;cursor:pointer;color:var(--muted)}
+.score tr.cur td{background:color-mix(in srgb,var(--gold) 10%,transparent)}
+.score tr.cur td.rl{background:color-mix(in srgb,var(--gold) 10%,var(--panel));color:var(--gold-text)}
+.score tr.future td{color:var(--muted);opacity:.6}
+.score tfoot td{border-top:2px solid var(--line);font-family:var(--display);font-size:1.15rem;color:var(--ink)}
+.score tfoot td.rl{font-family:var(--body);font-size:.85rem}
+.score .lead{color:var(--gold-text)}
+.score .ed{display:inline-flex;align-items:center;gap:4px}
+.score .ed button{width:30px;height:30px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);font-weight:700;padding:0;line-height:1}
+.score .ed button:disabled{opacity:.3;cursor:default}
+.score .ed b{min-width:1.6ch;font-size:1.05rem}
+.score .foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.score .foot small{color:var(--muted);font-size:.8rem}
+.final{background:linear-gradient(160deg,var(--invite1),var(--invite2));border:1px solid var(--invite-line);border-radius:16px;padding:12px 14px;text-align:center}
+.final b{font-family:var(--display);font-weight:400;font-size:1.05rem;letter-spacing:.04em;text-transform:uppercase;color:var(--gold-text)}
+
 /* smoother transitions */
 .screen.in-fwd{animation:inFwd .35s cubic-bezier(.2,.8,.2,1) both}
 .screen.in-back{animation:inBack .35s cubic-bezier(.2,.8,.2,1) both}
@@ -305,6 +329,10 @@ input.bad{border-color:var(--bad);animation:shake .35s}
         <div class="stepper"><button type="button" id="expMinus" aria-label="Fewer players">−</button><output id="expNum">4</output><button type="button" id="expPlus" aria-label="More players">+</button>
           <div class="quick" id="expQuick"></div></div>
         <small style="font-weight:400;color:var(--muted);font-size:.82rem">You can change this later. You can also start before everyone arrives.</small></div>
+      <div class="f" style="display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:.92rem">Rounds to play
+        <div class="stepper"><button type="button" id="planMinus" aria-label="Fewer rounds">−</button><output id="planNum">5</output><button type="button" id="planPlus" aria-label="More rounds">+</button>
+          <div class="quick" id="planQuick"></div></div>
+        <small style="font-weight:400;color:var(--muted);font-size:.82rem">You can add more rounds during the game.</small></div>
       <button class="gold" id="createBtn" type="button">Create game</button>
       <p class="msg" id="hostMsg"></p>
     </div>
@@ -363,6 +391,13 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <div class="sechead"><h3 id="playersHead">Bladers</h3></div>
       <div class="tiles" id="tiles"></div>
     </section>
+
+    <div class="score" id="scoreCard" hidden>
+      <div class="sechead"><h3>Scoreboard</h3><span class="count" id="scoreRound"></span></div>
+      <div class="final" id="finalBox" hidden></div>
+      <div class="scroll"><table id="scoreTable"></table></div>
+      <div class="foot"><small id="scoreHint"></small><button class="ghost" type="button" id="addRound" hidden>+ Add a round</button></div>
+    </div>
 
     <div class="tools" id="tools" hidden>
       <span class="lbl" id="toolsLbl">Host tools</span>
@@ -438,7 +473,7 @@ const myPid=ls.get("bb-pid")||rand(12); ls.set("bb-pid",myPid);
 let code=null, es=null, busy=false, confirmReset=false, lastConn="off", pollTimer=null, polling=false, pollAgain=false;
 let S=emptyState(), results={}, msgs=[], reconcileTimer=null, prev=null, justDrew=null, hold={};
 const SPIN_MS=1700;
-function emptyState(){return {colors:DEFAULT_COLORS,round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{},expect:0,kicked:{}}}
+function emptyState(){return {colors:DEFAULT_COLORS,round:0,players:{},picks:{},creator:null,found:false,open:false,clash:{},expect:0,kicked:{},plan:0,scores:{}}}
 /* who (other than pid) already uses this name in the game, ignoring capitals */
 const nameTaken=(st,name,pid)=>Object.keys(st.players).some(p=>p!==pid&&st.players[p].name.toLowerCase()===name.toLowerCase());
 const topic=()=>TOPIC_PREFIX+code;
@@ -516,12 +551,15 @@ function replay(list){
       else if(!free.length)res[m.id]={err:"All colours are taken."};
       else if(!(r>=0&&r<1))res[m.id]={err:"Couldn't draw."};
       else{const c=free[Math.floor(r*free.length)];st.picks[c.id]=pid;res[m.id]={c:c.id}}}
-    else if(d.t==="newround"){if(pid===st.creator&&(d.from===undefined||d.from===st.round)){st.round++;st.picks={};st.open=!!d.open}}
-    else if(d.t==="resetrounds"){if(pid===st.creator){st.round=0;st.picks={};st.open=false}}
+    else if(d.t==="newround"){if(pid===st.creator&&(d.from===undefined||d.from===st.round)&&!(st.plan&&st.round>=st.plan)){st.round++;st.picks={};st.open=!!d.open}}
+    else if(d.t==="resetrounds"){if(pid===st.creator){st.round=0;st.picks={};st.open=false;st.scores={}}}
+    else if(d.t==="plan"){if(pid===st.creator){const x=Math.round(Number(d.n));if(x>=1&&x<=99&&x>=st.round)st.plan=x}}
+    else if(d.t==="score"){if(pid===st.creator){const r=Math.round(Number(d.round)),v=Math.round(Number(d.v)),t=String(d.target||"").slice(0,40);
+      if(r>=1&&r<=st.round&&t&&v>=0&&v<=999){(st.scores[r]=st.scores[r]||{})[t]=v}}}
   }
   return [st,res];
 }
-function apply(st,res){const before=prev;S=st;results=res;COLORS=S.colors||DEFAULT_COLORS;byId=mapOf(COLORS);events(before,S);prev=JSON.parse(JSON.stringify(S));render()}
+function apply(st,res){const before=prev;S=st;results=res;settleScores();if(before&&before.round!==S.round)editRound=S.round;COLORS=S.colors||DEFAULT_COLORS;byId=mapOf(COLORS);events(before,S);prev=JSON.parse(JSON.stringify(S));render()}
 
 /* fun reactions to what changed (skipped on first load) */
 function events(a,b){
@@ -599,7 +637,7 @@ async function createGame(){
   code=newCode();ls.set("bb-game",{code});
   S=emptyState();prev=null;msgs=[];enterGame();setStatus("wait","Connecting");
   const list=FILE_COLORS||DEFAULT_COLORS;
-  try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex])});await post({t:"hello",pid:myPid,name});await post({t:"expect",pid:myPid,n:expectPick})}
+  try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex])});await post({t:"hello",pid:myPid,name});await post({t:"expect",pid:myPid,n:expectPick});await post({t:"plan",pid:myPid,n:planPick})}
   catch(e){setStatus("bad","Offline");hint("Couldn't create the game. Check your internet and try again.",true)}
   listen();poll();
 }
@@ -713,6 +751,78 @@ $("expMinus").onclick=()=>{expectPick=Math.max(2,expectPick-1);syncExpect()};
 $("expPlus").onclick=()=>{expectPick=Math.min(COLORS.length,expectPick+1);syncExpect()};
 syncExpect();
 
+/* ---------- rounds to play (host setup) ---------- */
+let planPick=Math.max(1,Math.min(99,Number(ls.get("bb-plan"))||5));
+function syncPlan(){$("planNum").textContent=planPick;$("planMinus").disabled=planPick<=1;$("planPlus").disabled=planPick>=99;
+  for(const q of $("planQuick").children)q.setAttribute("aria-pressed",String(+q.dataset.n===planPick));ls.set("bb-plan",planPick)}
+for(const n of [3,5,10]){const b=document.createElement("button");b.type="button";b.dataset.n=n;b.textContent=n;b.onclick=()=>{planPick=n;syncPlan()};$("planQuick").appendChild(b)}
+$("planMinus").onclick=()=>{planPick=Math.max(1,planPick-1);syncPlan()};
+$("planPlus").onclick=()=>{planPick=Math.min(99,planPick+1);syncPlan()};
+syncPlan();
+
+/* ---------- scoreboard ---------- */
+// host taps -/+ : we send the new absolute value, in order, and show it straight away
+const scoreWant={};let scoreQueue=Promise.resolve(),editRound=0;
+const scoreOf=(r,pid)=>{const k=r+":"+pid;if(k in scoreWant)return scoreWant[k];return (S.scores[r]&&S.scores[r][pid])||0};
+function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);const k=r+":"+pid;scoreWant[k]=v;renderScore();buzz(10);
+  const c=code;scoreQueue=scoreQueue.then(()=>c===code?post({t:"score",pid:myPid,target:pid,round:r,v}):null).catch(()=>hint("Couldn't save a score. Check your internet.",true))}
+function settleScores(){for(const k in scoreWant){const [r,pid]=k.split(":");if(((S.scores[r]&&S.scores[r][pid])||0)===scoreWant[k])delete scoreWant[k]}}
+$("addRound").onclick=()=>{if(!S.plan)return;post({t:"plan",pid:myPid,n:S.plan+1}).catch(()=>hint("Couldn't add a round. Try again.",true));buzz(20)};
+
+function renderScore(){
+  const card=$("scoreCard");if(!S.plan){card.hidden=true;return}card.hidden=false;
+  const host=isHost(),pids=Object.keys(S.players);
+  pids.sort((a,b)=>(a===S.creator?-1:b===S.creator?1:0));
+  const totals={};for(const p of pids){totals[p]=0;for(let r=1;r<=S.round;r++)totals[p]+=scoreOf(r,p)}
+  const best=Math.max(0,...pids.map(p=>totals[p]));
+  if(!editRound||editRound>S.round)editRound=S.round;
+  $("scoreRound").textContent=S.round?"Round "+S.round+" of "+S.plan:S.plan+" rounds planned";
+  const t=$("scoreTable");t.innerHTML="";
+  // header: player names
+  const thead=document.createElement("thead"),hr=document.createElement("tr");
+  const corner=document.createElement("th");corner.className="rl";corner.textContent="";hr.appendChild(corner);
+  const owner={};for(const c in S.picks)owner[S.picks[c]]=c;
+  for(const p of pids){const th=document.createElement("th");const sw=document.createElement("span");sw.className="sw";
+    sw.style.background=owner[p]?byId[owner[p]].hex:"transparent";if(!owner[p])sw.style.visibility="hidden";
+    th.appendChild(sw);th.appendChild(document.createTextNode(nameOf(p)));th.title=nameOf(p);hr.appendChild(th)}
+  thead.appendChild(hr);t.appendChild(thead);
+  // one row per round
+  const tb=document.createElement("tbody");
+  for(let r=1;r<=S.plan;r++){const tr=document.createElement("tr");
+    const played=r<=S.round,editing=host&&played&&r===editRound;
+    if(!played)tr.className="future";else if(r===editRound&&host)tr.className="cur";else if(r===S.round)tr.className="cur";
+    const rl=document.createElement("td");rl.className="rl";
+    if(host&&played&&!editing){const b=document.createElement("button");b.type="button";b.textContent="Round "+r;b.title="Edit round "+r;b.onclick=()=>{editRound=r;renderScore()};rl.appendChild(b)}
+    else rl.textContent=(editing?"▸ ":"")+"Round "+r;
+    tr.appendChild(rl);
+    for(const p of pids){const td=document.createElement("td");
+      if(!played)td.textContent="·";
+      else if(editing){const v=scoreOf(r,p),w=document.createElement("span");w.className="ed";
+        const m=document.createElement("button");m.type="button";m.textContent="−";m.disabled=v<=0;m.setAttribute("aria-label","Minus 1 for "+nameOf(p)+", round "+r);m.onclick=()=>bump(r,p,-1);
+        const n=document.createElement("b");n.textContent=v;
+        const pl=document.createElement("button");pl.type="button";pl.textContent="+";pl.setAttribute("aria-label","Plus 1 for "+nameOf(p)+", round "+r);pl.onclick=()=>bump(r,p,1);
+        w.append(m,n,pl);td.appendChild(w)}
+      else td.textContent=scoreOf(r,p);
+      tr.appendChild(td)}
+    tb.appendChild(tr)}
+  t.appendChild(tb);
+  // totals at the bottom
+  const tf=document.createElement("tfoot"),fr=document.createElement("tr");
+  const tl=document.createElement("td");tl.className="rl";tl.textContent="Total";fr.appendChild(tl);
+  for(const p of pids){const td=document.createElement("td");const lead=best>0&&totals[p]===best;td.textContent=(lead?"🥇 ":"")+totals[p];if(lead)td.className="lead";fr.appendChild(td)}
+  tf.appendChild(fr);t.appendChild(tf);
+  // final standings once every planned round has been played and drawn
+  const done=S.round>=S.plan&&S.round>0&&S.open&&pids.length>0&&pids.every(p=>owner[p]);
+  const fb=$("finalBox");fb.hidden=!done;
+  if(done){fb.innerHTML="";const h=document.createElement("b");h.textContent="Final standings";fb.appendChild(h);
+    const ranked=pids.slice().sort((a,b)=>totals[b]-totals[a]);const medals=["🥇","🥈","🥉"];let place=0,prevT=null;
+    const line=document.createElement("div");line.style.marginTop="4px";
+    line.textContent=ranked.map((p,i)=>{if(totals[p]!==prevT){place=i;prevT=totals[p]}return (medals[place]||(place+1)+".")+" "+nameOf(p)+" "+totals[p]}).join("   ");
+    fb.appendChild(line)}
+  $("addRound").hidden=!host;
+  $("scoreHint").textContent=host?(S.round?"Tap a round's name to edit it.":"Scores open when round 1 starts."):"The host keeps score.";
+}
+
 /* ---------- QR code for the invite link ---------- */
 let qrFor=null,qrSvgCache="";
 function qrSvg(){if(typeof qrcode!=="function")return "";if(qrFor!==code){try{const q=qrcode(0,"M");q.addData(inviteLink());q.make();
@@ -807,6 +917,7 @@ function render(){
   if(!S.open&&S.expect>n){for(let i=n;i<S.expect;i++){const d=document.createElement("div");d.className="tile slot";
     const av=document.createElement("div");av.className="av";av.textContent="?";const a=document.createElement("div");a.className="st";a.textContent="Waiting…";d.append(av,a);tiles.appendChild(d)}}
 
+  renderScore();
   // host tools: reset rounds (new round lives on the main button)
   $("tools").hidden=!host;
   const ta=$("toolActs");ta.innerHTML="";
@@ -852,7 +963,9 @@ function render(){
   else if(!mine){label="Draw my colour";enabled=true;onTap=draw;rip=true;h="Grab the handle and pull it all the way."}
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
   else if(host&&Date.now()<celebrateUntil){label="Round complete!";h="Next round in a moment…"}
+  else if(host&&S.plan&&S.round>=S.plan){label="All "+S.plan+" rounds played";h="Add a round in the scoreboard to keep playing."}
   else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
+  else if(S.plan&&S.round>=S.plan){label="Game complete!";h="See the final standings in the scoreboard."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;mb.classList.toggle("ready",!!ready&&enabled);
   if(rip&&$("ripcord").hidden)resetRip(false);   // reset only when it first appears, never mid-pull
