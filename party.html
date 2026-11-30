@@ -269,6 +269,22 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 @keyframes tin{from{transform:translateY(-16px);opacity:0}to{transform:none;opacity:1}}
 @keyframes tout{to{transform:translateY(-16px);opacity:0}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.001s!important;animation-iteration-count:1!important}}
+
+/* ---------- TV / tablet / laptop: two columns ---------- */
+@media (min-width:900px){
+  body{font-size:16px}
+  .wrap{max-width:1200px}
+  #game.wide{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:start}
+  #game .colL,#game .colR{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .arena{max-width:min(100%,calc(100vh - 230px));margin:0 auto}
+  .bowl{width:300px}
+  .stage h2{font-size:1.8rem}.reveal{font-size:2.8rem}
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  .tile .av{width:60px;height:60px;font-size:1.5rem}
+  .score th,.score td{padding:10px 8px}
+  .actionbar .in{max-width:560px}
+}
+.share-btn{margin-top:10px}
 </style>
 </head>
 <body>
@@ -394,7 +410,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <div class="progress" id="progress" hidden><div class="bar"><b id="barFill"></b></div><small id="barText"></small></div>
     </div>
 
-    <section style="display:flex;flex-direction:column;gap:10px">
+    <section id="tilesSec" style="display:flex;flex-direction:column;gap:10px">
       <div class="sechead"><h3 id="playersHead">Bladers</h3></div>
       <div class="tiles" id="tiles"></div>
     </section>
@@ -438,6 +454,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
   </div>
 </div>
 
+<script src="sfx.js"></script><script src="share.js"></script><script src="wide.js"></script>
 <script src="qrcode.js"></script><!-- qrcode-generator 1.4.4 (MIT), kept in this repo -->
 <script>
 /* Built-in list, used only if colours.txt can't be loaded. Edit colours.txt instead. */
@@ -514,7 +531,7 @@ function tone(f,d,type="square",vol=.06,f2){const a=audio();if(!a)return;const t
   g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d+.02)}
 const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 function syncSound(){const b=$("soundBtn");b.setAttribute("aria-pressed",String(soundOn));b.textContent=soundOn?"♪":"✕";b.setAttribute("aria-label",soundOn?"Sound on":"Sound off")}
-$("soundBtn").onclick=()=>{soundOn=!soundOn;ls.set("bb-sound",soundOn);syncSound();if(soundOn)tone(880,.08)};
+$("soundBtn").onclick=()=>{soundOn=!soundOn;ls.set("bb-sound",soundOn);syncSound();if(soundOn)SFX.pop()};
 document.addEventListener("pointerdown",()=>audio(),{once:true});
 
 const cf=$("confetti"),cx=cf.getContext("2d");let bits=[],cfRaf=0;
@@ -537,7 +554,7 @@ function countdown(){if(reduce||cdBusy)return;cdBusy=true;
   const o=$("countdown"),t=$("cdText");o.hidden=false;const steps=["3","2","1","Let it rip!"];let i=0;
   const next=()=>{if(i>=steps.length){o.hidden=true;cdBusy=false;return}
     t.className=i===3?"go":"";void t.offsetWidth;t.className=(i===3?"go ":"")+"pop";t.textContent=steps[i];
-    if(i<3){tone(440,.14,"square",.07);buzz(40)}else{tone(220,.6,"sawtooth",.07,1400);buzz([60,40,120])}
+    if(i<3){SFX.beep(false);buzz(40)}else{SFX.beep(true);buzz([60,40,120])}
     i++;setTimeout(next,i===4?750:650)};next()}
 
 /* ---------- the shared rules: replay every move in order ---------- */
@@ -580,7 +597,7 @@ function apply(st,res){const before=prev;S=st;results=res;settleScores();if(befo
 /* fun reactions to what changed (skipped on first load) */
 function events(a,b){
   if(!a||!a.found||!b.found)return;
-  for(const pid in b.players)if(!a.players[pid]&&pid!==myPid){toast(nameOf(pid)+" joined");tone(660,.1,"triangle",.05)}
+  for(const pid in b.players)if(!a.players[pid]&&pid!==myPid){toast(nameOf(pid)+" joined");SFX.pop()}
   for(const pid in a.players)if(!b.players[pid]&&b.kicked[pid]&&pid!==myPid)toast(a.players[pid].name+" was removed");
   if(b.kicked[myPid]&&!a.kicked[myPid]){kickedOut();return}
   if(b.ended&&!a.ended&&b.creator!==myPid){gameOver(nameOf(b.creator));return}
@@ -590,7 +607,7 @@ function events(a,b){
   if(b.round!==a.round){justDrew=null;tilesSeen.clear();if(b.round===0)toast("Rounds reset to 0")}
   for(const c in b.picks){const pid=b.picks[c];if(a.picks[c]!==pid&&pid!==myPid&&!hold[c+pid]){
     hold[c+pid]=Date.now()+SPIN_MS;
-    setTimeout(()=>{if(S.picks[c]===pid){toast(nameOf(pid)+" got "+byId[c].name,byId[c].hex);tone(990,.08,"triangle",.04)}render()},SPIN_MS+50)}}
+    setTimeout(()=>{if(S.picks[c]===pid){toast(nameOf(pid)+" got "+byId[c].name,byId[c].hex);SFX.reveal(3)}render()},SPIN_MS+50)}}
   const n=Object.keys(b.players).length,drawn=Object.keys(b.picks).length;
   if(b.open&&n>1&&drawn===n&&Object.keys(a.picks).length<n&&celebrated!==code+":"+b.round){const r=b.round;celebrated=code+":"+r;
     celebrateUntil=Date.now()+SPIN_MS+1100;setTimeout(render,SPIN_MS+1150);   // Start round appears after the celebration
@@ -598,7 +615,7 @@ function events(a,b){
     // celebrate only if that round is still on screen and complete (not after Start round / reset)
     if(!code||pending||S.round!==r||!S.open||Object.keys(S.picks).length!==Object.keys(S.players).length)return;
     confetti(Object.keys(S.picks).map(c=>byId[c].hex),220);
-    [660,880,1320].forEach((f,i)=>setTimeout(()=>tone(f,.22,"square",.05),i*120));toast("Everyone has a colour!")},SPIN_MS+400)}
+    SFX.fanfare();toast("Everyone has a colour!")},SPIN_MS+400)}
 }
 
 /* ---------- relay I/O ---------- */
@@ -677,7 +694,7 @@ async function joinGame(c,name){
   if(!S.players[myPid]){$("joinMsg").textContent=name+" was just taken by someone else. Pick a different name.";showSugs(name);code=null;bad($("joinName"));return}
   ls.set("bb-game",{code});
   enterGame();
-  tone(520,.1,"triangle",.06);setTimeout(()=>tone(780,.14,"triangle",.06),90);buzz(40);
+  SFX.pop();buzz(40);
   listen();poll();
 }
 function joinFromForm(){
@@ -705,7 +722,7 @@ async function draw(){
   if(busy)return;hint("");
   busy=true;render();
   const disc=$("disc");$("bowl").classList.add("fast");disc.className="top spin-fast";disc.style.background="";
-  tone(180,.9,"sawtooth",.05,900);buzz(30);
+  SFX.launch();buzz(30);
   const started=performance.now();let outcome=null;
   try{
     const id=await post({t:"draw",pid:myPid,name:ls.get("bb-name")||"Player",r:Math.random()});
@@ -718,7 +735,7 @@ async function draw(){
   const wait=Math.max(0,(reduce?0:SPIN_MS)-(performance.now()-started));await new Promise(r=>setTimeout(r,wait));
   $("bowl").classList.remove("fast");disc.className="top spin-slow";
   if(outcome.c){const c=byId[outcome.c];justDrew=outcome.c;confetti([c.hex,"#FFFFFF",c.hex,"#FFC233"]);buzz([80,50,160]);
-    tone(523,.15,"triangle",.08);setTimeout(()=>tone(784,.15,"triangle",.08),110);setTimeout(()=>tone(1047,.3,"triangle",.08),220)}
+    SFX.reveal(0);setTimeout(()=>SFX.reveal(4),140)}
   else{hint(outcome.err,true);buzz(120)}
   busy=false;render();
 }
@@ -732,7 +749,7 @@ function enterGame(){show("game");hint("");$("disc").style.background="";justDre
 function exitWith(text){
   stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;confirmLeave=false;
   history.replaceState(null,"",location.pathname);initHome();show("home");
-  const kn=$("kickNotice");kn.textContent=text;kn.hidden=false;buzz([100,60,100]);tone(440,.18,"triangle",.07);setTimeout(()=>tone(330,.3,"triangle",.07),160);
+  const kn=$("kickNotice");kn.textContent=text;kn.hidden=false;buzz([100,60,100]);SFX.down();
   setTimeout(()=>kn.scrollIntoView({block:"center"}),50);
 }
 function kickedOut(){exitWith("The host removed you from game "+code+". If that was a mistake, ask them for the code and join again.")}
@@ -758,10 +775,10 @@ const rc=$("ripcord"),rh=$("ripHandle"),rf=$("ripFill");let ripX=0,ripDrag=null;
 function ripMax(){return rc.clientWidth-rh.offsetWidth-12}
 function setRip(x){ripX=Math.max(0,Math.min(ripMax(),x));rh.style.transform="translateX("+ripX+"px)";rf.style.width=(ripX+64)+"px";rc.classList.toggle("hot",ripX>ripMax()*.85)}
 function resetRip(anim){rc.classList.toggle("snap",!!anim);setRip(0);rf.style.width="0";if(anim)setTimeout(()=>rc.classList.remove("snap"),400)}
-function fire(){rc.classList.add("snap");setRip(ripMax());tone(220,.5,"sawtooth",.06,1400);buzz([40,30,90]);setTimeout(()=>draw(),120)}
+function fire(){rc.classList.add("snap");setRip(ripMax());buzz([40,30,90]);setTimeout(()=>draw(),120)}
 rh.addEventListener("pointerdown",e=>{if(busy)return;e.preventDefault();rh.setPointerCapture(e.pointerId);rc.classList.remove("snap");ripDrag={start:e.clientX-ripX,last:0};audio()});
 rh.addEventListener("pointermove",e=>{if(!ripDrag)return;setRip(e.clientX-ripDrag.start);
-  const step=Math.floor(ripX/24);if(step!==ripDrag.last){ripDrag.last=step;tone(900+step*30,.02,"square",.02)}
+  const step=Math.floor(ripX/24);if(step!==ripDrag.last){ripDrag.last=step;SFX.tick(step)}
   if(ripX>=ripMax()-2){ripDrag=null;try{rh.releasePointerCapture(e.pointerId)}catch(_){}fire()}});   // reached the end: launch now
 rh.addEventListener("lostpointercapture",()=>{if(ripDrag)ripEnd()});
 const ripEnd=()=>{if(!ripDrag)return;const done=ripX>=ripMax()*.85;ripDrag=null;if(done)fire();else{resetRip(true);if(ripX<4)hint("Pull the handle all the way to the right.")}};
@@ -850,7 +867,10 @@ function renderScore(){
     const ranked=pids.slice().sort((a,b)=>totals[b]-totals[a]);const medals=["🥇","🥈","🥉"];let place=0,prevT=null;
     const line=document.createElement("div");line.style.marginTop="4px";
     line.textContent=ranked.map((p,i)=>{if(totals[p]!==prevT){place=i;prevT=totals[p]}return (medals[place]||(place+1)+".")+" "+nameOf(p)+" "+totals[p]}).join("   ");
-    fb.appendChild(line)}
+    fb.appendChild(line);
+    const sb=document.createElement("button");sb.type="button";sb.className="gold share-btn";sb.textContent="Share result card";
+    sb.onclick=()=>shareResult({mode:"Blader Party",rounds:S.plan,rows:pids.map(p=>({name:nameOf(p),total:totals[p],hex:owner[p]?byId[owner[p]].hex:null,colour:owner[p]?"Last colour: "+byId[owner[p]].name:""}))});
+    fb.appendChild(sb)}
   $("addRound").hidden=!host;
   const canRemove=S.plan>Math.max(1,S.round);
   $("removeRound").hidden=!host;$("removeRound").disabled=!canRemove;
@@ -1002,7 +1022,7 @@ function render(){
   else if(!mine){label="Draw my colour";enabled=true;onTap=draw;rip=true;h="Grab the handle and pull it all the way."}
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
   else if(host&&Date.now()<celebrateUntil){label="Round complete!";h="Next round in a moment…"}
-  else if(host&&S.plan&&S.round>=S.plan){label="All "+S.plan+" rounds played";h="Add a round in the scoreboard to keep playing."}
+  else if(host&&S.plan&&S.round>=S.plan){label="All "+S.plan+" round"+(S.plan===1?"":"s")+" played";h="Add a round in the scoreboard to keep playing."}
   else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
   else if(S.plan&&S.round>=S.plan){label="Game complete!";h="See the final standings in the scoreboard."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
@@ -1054,7 +1074,7 @@ function theme(){return document.documentElement.getAttribute("data-theme")==="l
 function syncTheme(){const t=theme(),b=$("themeBtn");b.textContent=t==="light"?"☾":"☀";b.setAttribute("aria-label",t==="light"?"Switch to dark theme":"Switch to light theme");
   const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=t==="light"?"#EEF1F8":"#0E1124"}
 $("themeBtn").onclick=()=>{const t=theme()==="light"?"dark":"light";document.documentElement.setAttribute("data-theme",t);ls.set("bb-theme",t);syncTheme();render()};
-syncTheme();syncSound();initHome();
+syncTheme();syncSound();initHome();wideLayout("game",["stage","tilesSec"]);
 fetch("colours.txt",{cache:"no-store"}).then(r=>r.ok?r.text():Promise.reject()).then(t=>{const list=parseColours(t);
   if(list.length>=2){FILE_COLORS=list;if(!code){COLORS=list;byId=mapOf(list);expectPick=Math.min(expectPick,list.length);syncExpect()}}}).catch(()=>{});
 const invited=cleanCode(new URLSearchParams(location.search).get("join"));

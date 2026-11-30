@@ -293,6 +293,22 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .seg button[aria-pressed="true"]{background:var(--gold);color:var(--gold-ink)}
 .seg-wrap{display:flex;flex-direction:column;gap:6px}
 .seg-wrap .lbl{font-size:.8rem;color:var(--muted);text-align:center}
+
+/* ---------- TV / tablet / laptop: two columns ---------- */
+@media (min-width:900px){
+  body{font-size:16px}
+  .wrap{max-width:1200px}
+  #game.wide{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:24px;align-items:start}
+  #game .colL,#game .colR{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .arena{max-width:min(100%,calc(100vh - 230px));margin:0 auto}
+  .bowl{width:300px}
+  .stage h2{font-size:1.8rem}.reveal{font-size:2.8rem}
+  .tiles{grid-template-columns:repeat(auto-fill,minmax(140px,1fr))}
+  .tile .av{width:60px;height:60px;font-size:1.5rem}
+  .score th,.score td{padding:10px 8px}
+  .actionbar .in{max-width:560px}
+}
+.share-btn{margin-top:10px}
 </style>
 </head>
 <body>
@@ -371,7 +387,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       </div>
     </div>
 
-    <section style="display:flex;flex-direction:column;gap:10px">
+    <section id="tilesSec" style="display:flex;flex-direction:column;gap:10px">
       <div class="sechead"><h3 id="playersHead">Bladers</h3></div>
       <div class="tiles" id="tiles"></div>
     </section>
@@ -415,6 +431,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
   </div>
 </div>
 
+<script src="sfx.js"></script><script src="share.js"></script><script src="wide.js"></script>
 <script>
 /* Built-in list, used only if colours.txt can't be loaded. Edit colours.txt instead. */
 const DEFAULT_COLORS=[
@@ -465,7 +482,7 @@ function tone(f,d,type="square",vol=.06,f2){const a=audio();if(!a)return;const t
   g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d+.02)}
 const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 function syncSound(){const b=$("soundBtn");b.setAttribute("aria-pressed",String(soundOn));b.textContent=soundOn?"♪":"✕";b.setAttribute("aria-label",soundOn?"Sound on":"Sound off")}
-$("soundBtn").onclick=()=>{soundOn=!soundOn;ls.set("bb-sound",soundOn);syncSound();if(soundOn)tone(880,.08)};
+$("soundBtn").onclick=()=>{soundOn=!soundOn;ls.set("bb-sound",soundOn);syncSound();if(soundOn)SFX.pop()};
 document.addEventListener("pointerdown",()=>audio(),{once:true});
 
 const cf=$("confetti"),cx=cf.getContext("2d");let bits=[],cfRaf=0;
@@ -488,7 +505,7 @@ function countdown(){if(reduce||cdBusy)return;cdBusy=true;
   const o=$("countdown"),t=$("cdText");o.hidden=false;const steps=["3","2","1","Let it rip!"];let i=0;
   const next=()=>{if(i>=steps.length){o.hidden=true;cdBusy=false;return}
     t.className=i===3?"go":"";void t.offsetWidth;t.className=(i===3?"go ":"")+"pop";t.textContent=steps[i];
-    if(i<3){tone(440,.14,"square",.07);buzz(40)}else{tone(220,.6,"sawtooth",.07,1400);buzz([60,40,120])}
+    if(i<3){SFX.beep(false);buzz(40)}else{SFX.beep(true);buzz([60,40,120])}
     i++;setTimeout(next,i===4?750:650)};next()}
 
 
@@ -573,7 +590,7 @@ function finishSpin(){
   busy=false;revealed=null;$("skipBtn").hidden=true;
   const by=byIdOf(),cols=G.players.map(p=>by[G.picks[p.id]].hex);
   $("banner").hidden=false;$("bannerText").textContent="Every blader has a colour!";
-  confetti(cols,220);[660,880,1320].forEach((f,i)=>setTimeout(()=>tone(f,.22,"square",.05),i*120));buzz([80,50,160]);
+  confetti(cols,220);SFX.fanfare();buzz([80,50,160]);
   editRound=G.round;render();
 }
 let revealed=null;   // during a spin: which bladers have been revealed so far
@@ -615,7 +632,7 @@ function clack(){const a=audio();if(!a)return;const t=a.currentTime,len=.06,buf=
   for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**3;const s=a.createBufferSource(),g=a.createGain(),f=a.createBiquadFilter();f.type="highpass";f.frequency.value=1800;g.gain.value=.22;s.buffer=buf;s.connect(f).connect(g).connect(a.destination);s.start(t)}
 
 function revealTop(p){p.shown=true;p.flash=1;burst(p.x,p.y,p.hex,24,1.6);burst(p.x,p.y,"#FFFFFF",8,1);
-  tone(520+nRevealed*50,.16,"triangle",.08);setTimeout(()=>tone(1040+nRevealed*50,.2,"triangle",.06),90);
+  SFX.reveal(nRevealed);
   revealed.add(p.id);const by=byIdOf();const c=by[G.picks[p.id]];
   $("banner").hidden=false;const t=$("bannerText");t.textContent="";t.append(document.createTextNode(p.name+" →"));const i=document.createElement("i");i.style.background=c.hex;t.append(i,document.createTextNode(c.name));
   render()}
@@ -623,17 +640,17 @@ function battle(withSkip){
   resize();tops=layout();sparks=[];nRevealed=0;
   order=shuffled(tops.map((_,i)=>i));const gap=tops.length>8?520:780;at=order.map((_,k)=>(reduce?0:1700)+k*(reduce?0:gap));
   t0=performance.now();phase="battle";$("skipBtn").hidden=!withSkip||reduce;$("banner").hidden=true;
-  tone(180,.9,"sawtooth",.05,900);
+  SFX.launch();
   cancelAnimationFrame(raf);let last=0;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;const c=SZ/2,R=SZ*.46,el=now-t0;bowl();
     for(const p of tops){const dx=p.x-c,dy=p.y-c,d=Math.hypot(dx,dy)||1;const done=phase==="settle";
       p.vx+=(-dx*.0009+(-dy/d)*.05*(done?.35:1))*dt;p.vy+=(-dy*.0009+(dx/d)*.05*(done?.35:1))*dt;
       if(!done&&Math.random()<.02){p.vx+=(Math.random()-.5)*SZ*.004;p.vy+=(Math.random()-.5)*SZ*.004}
       p.vx*=Math.pow(.985,dt);p.vy*=Math.pow(.985,dt);p.x+=p.vx*dt;p.y+=p.vy*dt;p.ang+=p.spin*dt;if(p.flash>0)p.flash=Math.max(0,p.flash-.03*dt);
-      const d2=Math.hypot(p.x-c,p.y-c);if(d2>R-p.r){const nx=(p.x-c)/d2,ny=(p.y-c)/d2,vn=p.vx*nx+p.vy*ny;if(vn>0){p.vx-=1.8*vn*nx;p.vy-=1.8*vn*ny;burst(c+nx*R,c+ny*R,"#FFD27A",4,.6);if(now-lastClack>90){clack();lastClack=now}}p.x=c+nx*(R-p.r);p.y=c+ny*(R-p.r)}}
+      const d2=Math.hypot(p.x-c,p.y-c);if(d2>R-p.r){const nx=(p.x-c)/d2,ny=(p.y-c)/d2,vn=p.vx*nx+p.vy*ny;if(vn>0){p.vx-=1.8*vn*nx;p.vy-=1.8*vn*ny;burst(c+nx*R,c+ny*R,"#FFD27A",4,.6);if(now-lastClack>90){SFX.clash();lastClack=now}}p.x=c+nx*(R-p.r);p.y=c+ny*(R-p.r)}}
     for(let i=0;i<tops.length;i++)for(let j=i+1;j<tops.length;j++){const a=tops[i],b=tops[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),min=a.r+b.r;
       if(d>0&&d<min){const nx=dx/d,ny=dy/d,ov=(min-d)/2;a.x-=nx*ov;a.y-=ny*ov;b.x+=nx*ov;b.y+=ny*ov;const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
-        if(rv<0){const im=-1.6*rv/2;a.vx-=im*nx;a.vy-=im*ny;b.vx+=im*nx;b.vy+=im*ny;if(-rv>SZ*.004){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",8,1.2);if(now-lastClack>70){clack();lastClack=now}}}}}
+        if(rv<0){const im=-1.6*rv/2;a.vx-=im*nx;a.vy-=im*ny;b.vx+=im*nx;b.vy+=im*ny;if(-rv>SZ*.004){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",8,1.2);if(now-lastClack>70){SFX.clash();lastClack=now}}}}}
     while(phase==="battle"&&nRevealed<order.length&&el>=at[nRevealed]){revealTop(tops[order[nRevealed]]);nRevealed++}
     if(phase==="battle"&&nRevealed===order.length&&el>=at[at.length-1]+700){phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle"){phase="idle"}},4000)}
     for(const p of tops)drawTop(p);
@@ -645,12 +662,12 @@ function battle(withSkip){
 $("skipBtn").onclick=()=>{if(phase!=="battle")return;while(nRevealed<order.length){revealTop(tops[order[nRevealed]]);nRevealed++}phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle")phase="idle"},3000)};
 function quickReveal(){
   resize();tops=layout();sparks=[];nRevealed=0;$("banner").hidden=true;$("skipBtn").hidden=true;
-  tone(180,.9,"sawtooth",.05,900);cancelAnimationFrame(raf);phase="quick";t0=performance.now();let last=0;
+  SFX.launch();cancelAnimationFrame(raf);phase="quick";t0=performance.now();let last=0;
   const D=reduce?0:1700;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;bowl();
     for(const p of tops){p.ang+=(p.shown?.12:.9)*dt;if(p.flash>0)p.flash=Math.max(0,p.flash-.03*dt)}
     if(phase==="quick"&&now-t0>=D){phase="settle";for(const p of tops){p.shown=true;p.flash=1;burst(p.x,p.y,p.hex,18,1.4);revealed.add(p.id)}
-      tone(523,.15,"triangle",.08);setTimeout(()=>tone(784,.15,"triangle",.08),110);setTimeout(()=>tone(1047,.3,"triangle",.08),220);
+      SFX.reveal(0);setTimeout(()=>SFX.reveal(4),140);
       finishSpin();setTimeout(()=>{if(phase==="settle")phase="idle"},2500)}
     for(const p of tops)drawTop(p);
     for(const s of sparks){s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.94;s.vy*=.94;s.life-=.035*dt;if(s.life>0){ctx.globalAlpha=s.life;ctx.fillStyle=s.col;ctx.fillRect(s.x-1.5,s.y-1.5,3,3)}}
@@ -665,10 +682,10 @@ const rc=$("ripcord"),rh=$("ripHandle"),rf=$("ripFill");let ripX=0,ripDrag=null;
 function ripMax(){return rc.clientWidth-rh.offsetWidth-12}
 function setRip(x){ripX=Math.max(0,Math.min(ripMax(),x));rh.style.transform="translateX("+ripX+"px)";rf.style.width=(ripX+64)+"px";rc.classList.toggle("hot",ripX>ripMax()*.85)}
 function resetRip(anim){rc.classList.toggle("snap",!!anim);setRip(0);rf.style.width="0";if(anim)setTimeout(()=>rc.classList.remove("snap"),400)}
-function fire(){rc.classList.add("snap");setRip(ripMax());tone(220,.5,"sawtooth",.06,1400);buzz([40,30,90]);setTimeout(()=>draw(),120)}
+function fire(){rc.classList.add("snap");setRip(ripMax());buzz([40,30,90]);setTimeout(()=>draw(),120)}
 rh.addEventListener("pointerdown",e=>{if(busy)return;e.preventDefault();rh.setPointerCapture(e.pointerId);rc.classList.remove("snap");ripDrag={start:e.clientX-ripX,last:0};audio()});
 rh.addEventListener("pointermove",e=>{if(!ripDrag)return;setRip(e.clientX-ripDrag.start);
-  const step=Math.floor(ripX/24);if(step!==ripDrag.last){ripDrag.last=step;tone(900+step*30,.02,"square",.02)}
+  const step=Math.floor(ripX/24);if(step!==ripDrag.last){ripDrag.last=step;SFX.tick(step)}
   if(ripX>=ripMax()-2){ripDrag=null;try{rh.releasePointerCapture(e.pointerId)}catch(_){}fire()}});   // reached the end: launch now
 rh.addEventListener("lostpointercapture",()=>{if(ripDrag)ripEnd()});
 const ripEnd=()=>{if(!ripDrag)return;const done=ripX>=ripMax()*.85;ripDrag=null;if(done)fire();else{resetRip(true);if(ripX<4)hint("Pull the handle all the way to the right.")}};
@@ -725,7 +742,10 @@ function renderScore(){
   if(done){fb.innerHTML="";const h=document.createElement("b");h.textContent="Final standings";fb.appendChild(h);
     const ranked=pids.slice().sort((a,b)=>totals[b]-totals[a]);const medals=["🥇","🥈","🥉"];let place=0,prevT=null;
     const line=document.createElement("div");line.style.marginTop="4px";
-    line.textContent=ranked.map((p,i)=>{if(totals[p]!==prevT){place=i;prevT=totals[p]}return (medals[place]||(place+1)+".")+" "+nm[p]+" "+totals[p]}).join("   ");fb.appendChild(line)}
+    line.textContent=ranked.map((p,i)=>{if(totals[p]!==prevT){place=i;prevT=totals[p]}return (medals[place]||(place+1)+".")+" "+nm[p]+" "+totals[p]}).join("   ");fb.appendChild(line);
+    const sb=document.createElement("button");sb.type="button";sb.className="gold share-btn";sb.textContent="Share result card";
+    sb.onclick=()=>shareResult({mode:"Stadium Master",rounds:G.plan,rows:pids.map(p=>({name:nm[p],total:totals[p],hex:G.picks[p]?by[G.picks[p]].hex:null,colour:G.picks[p]?"Last colour: "+by[G.picks[p]].name:""}))});
+    fb.appendChild(sb)}
   const canRemove=G.plan>Math.max(1,G.round);$("removeRound").disabled=!canRemove;$("removeRound").title=canRemove?"":"Rounds already played can't be removed.";
   if(!canRemove)confirmRemove=false;$("removeConfirm").hidden=!confirmRemove;
   $("removeText").textContent="Remove round "+G.plan+"? The game will have "+(G.plan-1)+" round"+(G.plan-1===1?"":"s")+".";
@@ -768,7 +788,7 @@ function render(){
   const mb=$("mainBtn");let label="",enabled=false,onTap=null,h="",rip=false;
   if(busy){label="Spinning…";h=mode==="skip"?"Tap Skip to results on the stadium to jump ahead.":""}
   else if(!G.spun){rip=true;h="Pull the ripcord to give all "+n+" bladers a colour."}
-  else if(locked){label="All "+G.plan+" rounds played";h="Add a round in the scoreboard to keep playing."}
+  else if(locked){label="All "+G.plan+" round"+(G.plan===1?"":"s")+" played";h="Add a round in the scoreboard to keep playing."}
   else{label="Start round "+(G.round+1);enabled=true;onTap=()=>{G.round++;G.picks={};G.spun=false;save();buzz(20);arenaIdle();render()};h="Clears the colours so you can spin again."}
   mb.textContent=label;mb.disabled=!enabled;mb.onclick=onTap;
   if(rip&&$("ripcord").hidden)resetRip(false);mb.hidden=rip;$("ripcord").hidden=!rip;
@@ -784,7 +804,7 @@ $("endYes").onclick=()=>{confirmEnd=false;cancelAnimationFrame(raf);raf=0;busy=f
 /* ---------- start ---------- */
 syncTheme();syncSound();
 fetch("colours.txt",{cache:"no-store"}).then(r=>r.ok?r.text():Promise.reject()).then(t=>{const list=parseColours(t);if(list.length>=2){FILE_COLORS=list;if(!G){COLORS=list;syncCount()}}}).catch(()=>{});
-initSetup();
+initSetup();wideLayout("game",["arena","modeWrap","tilesSec"]);
 </script>
 </body>
 </html>
