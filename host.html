@@ -599,7 +599,7 @@ let revealed=null;   // during a spin: which bladers have been revealed so far
 const cv=$("cv"),ctx=cv.getContext("2d");let SZ=400;
 function resize(){const r=cv.getBoundingClientRect();const d=Math.min(2,devicePixelRatio||1);SZ=r.width||400;cv.width=SZ*d;cv.height=SZ*d;ctx.setTransform(d,0,0,d,0,0);if(!raf)drawStill()}
 new ResizeObserver(resize).observe(cv);
-let tops=[],sparks=[],raf=0,phase="idle",t0=0,order=[],at=[],nRevealed=0,lastClack=0;
+let tops=[],sparks=[],raf=0,phase="idle",t0=0,order=[],at=[],nRevealed=0,lastClack=0,lastGrind=0,whirrTick=0;
 function shade(hex,amt){const n=parseInt(hex.slice(1),16);let r=n>>16&255,g=n>>8&255,b=n&255;const f=v=>Math.round(amt>=0?v+(255-v)*amt:v*(1+amt));return "rgb("+f(r)+","+f(g)+","+f(b)+")"}
 function bowl(){const c=SZ/2,R=SZ*.46;ctx.fillStyle="#090B18";ctx.fillRect(0,0,SZ,SZ);
   for(let k=0;k<4;k++){const a=k*Math.PI/2+Math.PI/4,x=c+Math.cos(a)*SZ*.62,y=c+Math.sin(a)*SZ*.62;const g=ctx.createRadialGradient(x,y,0,x,y,SZ*.55);g.addColorStop(0,"rgba(255,214,120,.10)");g.addColorStop(1,"rgba(255,214,120,0)");ctx.fillStyle=g;ctx.fillRect(0,0,SZ,SZ)}
@@ -670,7 +670,7 @@ function stepBattle(dt,now,settling){const c=SZ/2,R=SZ*.46;
     if(d>R-p.r){const nx=(p.x-c)/d,ny=(p.y-c)/d,vn=p.vx*nx+p.vy*ny;
       if(vn>0){const e=rnd(.75,.95);p.vx-=(1+e)*vn*nx;p.vy-=(1+e)*vn*ny;
         const tk=SZ*.003*p.dir;p.vx+=-ny*tk;p.vy+=nx*tk;
-        if(vn>SZ*.004){burst(c+nx*R,c+ny*R,"#FFD27A",6,.8);if(now-lastClack>80){SFX.clash();lastClack=now}}}
+        if(vn>SZ*.004){burst(c+nx*R,c+ny*R,"#FFD27A",6,.8);if(now-lastClack>80){SFX.wall(vn/(SZ*.02));lastClack=now}}}
       p.x=c+nx*(R-p.r);p.y=c+ny*(R-p.r)}}
   // top-on-top hits
   for(let i=0;i<tops.length;i++)for(let j=i+1;j<tops.length;j++){const a=tops[i],b=tops[j],dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy),min=a.r+b.r;
@@ -682,7 +682,8 @@ function stepBattle(dt,now,settling){const c=SZ/2,R=SZ*.46;
         // spinning edges grind sideways on contact
         const tx=-ny,ty=nx,g=SZ*.0025*(a.dir-b.dir===0?a.dir:1);a.vx-=tx*g;a.vy-=ty*g;b.vx+=tx*g;b.vy+=ty*g;
         a.stamina=Math.max(.45,a.stamina-.01);b.stamina=Math.max(.45,b.stamina-.01);
-        if(-rv>SZ*.003){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",10,1.3);if(now-lastClack>60){SFX.clash();lastClack=now}}}}}}
+        if(-rv>SZ*.003){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",10,1.3);if(now-lastClack>60){SFX.clash(-rv/(SZ*.02));lastClack=now}}
+        else if(now-lastGrind>180){SFX.grind();lastGrind=now}}}}}
 function battle(withSkip){
   resize();tops=layout();for(const p of tops)p.placed=false;launchTops(tops);sparks=[];nRevealed=0;
   // all colours burst out together 1.5 seconds in; the battle runs for about 5 seconds
@@ -691,12 +692,13 @@ function battle(withSkip){
     SFX.reveal(0);setTimeout(()=>SFX.reveal(4),140);buzz([60,40,90]);render()};
   skipReveal=showAll;
   t0=performance.now();phase="battle";$("skipBtn").hidden=!withSkip||reduce;$("banner").hidden=true;
-  SFX.launch();render();
+  SFX.launch();render();setTimeout(()=>{if(phase==="battle")SFX.whirr.start(tops.length)},480);
   cancelAnimationFrame(raf);let last=0;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;const el=now-t0;bowl();
     stepBattle(dt,now,phase==="settle");
+    if(++whirrTick%8===0&&tops.length)SFX.whirr.level(tops.reduce((s,p)=>s+p.stamina,0)/tops.length*(phase==="settle"?.7:1));
     if(phase==="battle"&&el>=REVEAL_MS)showAll();
-    if(phase==="battle"&&el>=BATTLE_MS){phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle"){phase="idle"}},4000)}
+    if(phase==="battle"&&el>=BATTLE_MS){phase="settle";finishSpin();setTimeout(()=>SFX.whirr.stop(),1400);setTimeout(()=>{if(phase==="settle"){phase="idle"}},4000)}
     for(const p of tops)drawTop(p);
     for(const s of sparks){s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.94;s.vy*=.94;s.life-=.035*dt;if(s.life>0){ctx.globalAlpha=s.life;ctx.fillStyle=s.col;ctx.fillRect(s.x-1.5,s.y-1.5,3,3)}}
     ctx.globalAlpha=1;sparks=sparks.filter(s=>s.life>0);
@@ -704,16 +706,16 @@ function battle(withSkip){
   raf=requestAnimationFrame(step);
 }
 let skipReveal=()=>{};
-$("skipBtn").onclick=()=>{if(phase!=="battle")return;skipReveal();phase="settle";finishSpin();setTimeout(()=>{if(phase==="settle")phase="idle"},3000)};
+$("skipBtn").onclick=()=>{if(phase!=="battle")return;skipReveal();phase="settle";finishSpin();SFX.whirr.stop();setTimeout(()=>{if(phase==="settle")phase="idle"},3000)};
 function quickReveal(){
   resize();tops=layout();sparks=[];nRevealed=0;$("banner").hidden=true;$("skipBtn").hidden=true;
-  SFX.launch();cancelAnimationFrame(raf);phase="quick";t0=performance.now();let last=0;
+  SFX.launch();setTimeout(()=>{if(phase==="quick")SFX.whirr.start(tops.length)},480);cancelAnimationFrame(raf);phase="quick";t0=performance.now();let last=0;
   const D=reduce?0:1700;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;bowl();
     for(const p of tops){p.ang+=(p.shown?.12:.9)*dt;if(p.flash>0)p.flash=Math.max(0,p.flash-.03*dt)}
     if(phase==="quick"&&now-t0>=D){phase="settle";for(const p of tops){p.shown=true;p.flash=1;burst(p.x,p.y,p.hex,18,1.4);revealed.add(p.id)}
       SFX.reveal(0);setTimeout(()=>SFX.reveal(4),140);
-      finishSpin();setTimeout(()=>{if(phase==="settle")phase="idle"},2500)}
+      finishSpin();SFX.whirr.stop();setTimeout(()=>{if(phase==="settle")phase="idle"},2500)}
     for(const p of tops)drawTop(p);
     for(const s of sparks){s.x+=s.vx*dt;s.y+=s.vy*dt;s.vx*=.94;s.vy*=.94;s.life-=.035*dt;if(s.life>0){ctx.globalAlpha=s.life;ctx.fillStyle=s.col;ctx.fillRect(s.x-1.5,s.y-1.5,3,3)}}
     ctx.globalAlpha=1;sparks=sparks.filter(s=>s.life>0);
@@ -844,7 +846,7 @@ const seen=new Set();
 /* ---------- end game ---------- */
 $("endBtn").onclick=()=>{confirmEnd=true;render();$("endConfirm").scrollIntoView({block:"center",behavior:reduce?"auto":"smooth"})};
 $("endNo").onclick=()=>{confirmEnd=false;render()};
-$("endYes").onclick=()=>{confirmEnd=false;cancelAnimationFrame(raf);raf=0;busy=false;G=null;ls.del("bbh-game");initSetup();show("setup")};
+$("endYes").onclick=()=>{confirmEnd=false;SFX.whirr.stop(true);cancelAnimationFrame(raf);raf=0;busy=false;G=null;ls.del("bbh-game");initSetup();show("setup")};
 
 /* ---------- start ---------- */
 syncTheme();syncSound();
