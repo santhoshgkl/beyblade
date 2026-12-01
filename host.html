@@ -285,7 +285,6 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .arena .banner{position:absolute;left:12px;right:12px;bottom:12px;display:flex;justify-content:center;pointer-events:none}
 .arena .banner div{background:rgba(9,11,24,.82);color:#EEF1FF;border:1px solid #2B3463;border-radius:999px;padding:8px 16px;font-weight:700;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .arena .banner i{display:inline-block;width:12px;height:12px;border-radius:50%;margin:0 6px -1px 8px;box-shadow:0 0 0 1px rgba(255,255,255,.4)}
-.arena .skip{position:absolute;top:10px;right:10px;border:1px solid #2B3463;background:rgba(9,11,24,.8);color:#EEF1FF;border-radius:999px;padding:7px 14px;font-size:.85rem}
 .arena .kick{position:absolute;top:12px;left:14px;font-family:var(--display);font-size:.78rem;letter-spacing:.16em;text-transform:uppercase;color:#FFC233;pointer-events:none}
 .seg{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:5px}
 .seg button{flex:1;border:none;background:transparent;border-radius:12px;padding:10px 6px;font-weight:700;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px;line-height:1.15}
@@ -375,7 +374,6 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <canvas id="cv" aria-label="Stadium where the tops spin and reveal each blader's colour"></canvas>
       <div class="kick" id="arenaKick"></div>
       <div class="banner" id="banner" hidden><div id="bannerText"></div></div>
-      <button class="skip" id="skipBtn" type="button" hidden>Skip to results</button>
     </div>
 
     <div class="seg-wrap" id="modeWrap">
@@ -383,7 +381,6 @@ input.bad{border-color:var(--bad);animation:shake .35s}
       <div class="seg" id="modeSeg">
         <button type="button" data-mode="battle" aria-pressed="false">Battle</button>
         <button type="button" data-mode="quick" aria-pressed="false">Quick</button>
-        <button type="button" data-mode="skip" aria-pressed="false">Battle + Skip</button>
       </div>
     </div>
 
@@ -519,7 +516,7 @@ $("themeBtn").onclick=()=>{const t=theme()==="light"?"dark":"light";document.doc
 /* ---------- game state (kept on this phone) ---------- */
 // G = {colors, players:[{id,name}], plan, round, picks:{pid:colorId}, scores:{round:{pid:n}}, spun}
 let G=null, busy=false, confirmReset=false, confirmEnd=false, confirmRemove=false, editRound=0;
-let mode=["battle","quick","skip"].includes(ls.get("bbh-mode"))?ls.get("bbh-mode"):"skip";
+let mode=ls.get("bbh-mode")==="quick"?"quick":"battle";   // any older saved choice becomes Battle
 const save=()=>{if(G)ls.set("bbh-game",G)};
 const byIdOf=()=>Object.fromEntries((G?G.colors:COLORS).map(c=>[c.id,c]));
 
@@ -584,10 +581,10 @@ function spin(){
   G.picks={};G.players.forEach((p,i)=>{G.picks[p.id]=colours[i].id});
   G.spun=true;save();
   busy=true;revealed=new Set();hint("");render();
-  if(mode==="quick")quickReveal();else battle(mode==="skip");
+  if(mode==="quick")quickReveal();else battle();
 }
 function finishSpin(){
-  busy=false;revealed=null;$("skipBtn").hidden=true;
+  busy=false;revealed=null;
   const by=byIdOf(),cols=G.players.map(p=>by[G.picks[p.id]].hex);
   $("banner").hidden=false;$("bannerText").textContent="Every blader has a colour!";
   confetti(cols,220);SFX.fanfare();buzz([80,50,160]);
@@ -625,7 +622,7 @@ function layout(){const c=SZ/2,R=SZ*.46,n=G?G.players.length:0,r=Math.max(SZ*.03
       vx:-Math.sin(a)*SZ*.012,vy:Math.cos(a)*SZ*.012,ang:Math.random()*6,spin:.5+Math.random()*.2,flash:0}})}
 function drawStill(){if(busy)return;bowl();tops=layout();for(const p of tops)drawTop(p);
   $("arenaKick").textContent=G?(G.round?"Round "+G.round:"Ready"):"";}
-function arenaIdle(){cancelAnimationFrame(raf);raf=0;phase="idle";$("banner").hidden=!(G&&G.spun);$("skipBtn").hidden=true;
+function arenaIdle(){cancelAnimationFrame(raf);raf=0;phase="idle";$("banner").hidden=!(G&&G.spun);
   if(G&&G.spun)$("bannerText").textContent="Every blader has a colour!";resize();drawStill()}
 function burst(x,y,col,n,sp){for(let i=0;i<n;i++){const a=Math.random()*Math.PI*2,v=(1+Math.random()*3)*sp*SZ/400;sparks.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1,col})}}
 function clack(){const a=audio();if(!a)return;const t=a.currentTime,len=.06,buf=a.createBuffer(1,a.sampleRate*len,a.sampleRate),d=buf.getChannelData(0);
@@ -684,14 +681,13 @@ function stepBattle(dt,now,settling){const c=SZ/2,R=SZ*.46;
         a.stamina=Math.max(.45,a.stamina-.01);b.stamina=Math.max(.45,b.stamina-.01);
         if(-rv>SZ*.003){burst(a.x+nx*a.r,a.y+ny*a.r,"#FFFFFF",10,1.3);if(now-lastClack>60){SFX.clash(-rv/(SZ*.02));lastClack=now}}
         else if(now-lastGrind>180){SFX.grind();lastGrind=now}}}}}
-function battle(withSkip){
+function battle(){
   resize();tops=layout();for(const p of tops)p.placed=false;launchTops(tops);sparks=[];nRevealed=0;
   // all colours burst out together 1.5 seconds in; the battle runs for about 5 seconds
   const REVEAL_MS=reduce?0:1500,BATTLE_MS=reduce?0:5000;let shownAll=false;
   const showAll=()=>{if(shownAll)return;shownAll=true;for(const p of tops){p.shown=true;p.flash=1;burst(p.x,p.y,p.hex,18,1.4);revealed.add(p.id)}
     SFX.reveal(0);setTimeout(()=>SFX.reveal(4),140);buzz([60,40,90]);render()};
-  skipReveal=showAll;
-  t0=performance.now();phase="battle";$("skipBtn").hidden=!withSkip||reduce;$("banner").hidden=true;
+  t0=performance.now();phase="battle";$("banner").hidden=true;
   SFX.launch();render();setTimeout(()=>{if(phase==="battle")SFX.whirr.start(tops.length)},480);
   cancelAnimationFrame(raf);let last=0;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;const el=now-t0;bowl();
@@ -705,10 +701,8 @@ function battle(withSkip){
     if(phase!=="idle")raf=requestAnimationFrame(step);else{raf=0}};
   raf=requestAnimationFrame(step);
 }
-let skipReveal=()=>{};
-$("skipBtn").onclick=()=>{if(phase!=="battle")return;skipReveal();phase="settle";finishSpin();SFX.whirr.stop();setTimeout(()=>{if(phase==="settle")phase="idle"},3000)};
 function quickReveal(){
-  resize();tops=layout();sparks=[];nRevealed=0;$("banner").hidden=true;$("skipBtn").hidden=true;
+  resize();tops=layout();sparks=[];nRevealed=0;$("banner").hidden=true;
   SFX.launch();setTimeout(()=>{if(phase==="quick")SFX.whirr.start(tops.length)},480);cancelAnimationFrame(raf);phase="quick";t0=performance.now();let last=0;
   const D=reduce?0:1700;
   const step=now=>{const dt=Math.min(32,now-(last||now))/16.67;last=now;bowl();
@@ -835,7 +829,7 @@ function render(){
   $("count").textContent=free+" of "+G.colors.length+" left";
   // the one action at the bottom
   const mb=$("mainBtn");let label="",enabled=false,onTap=null,h="",rip=false;
-  if(busy){label="Battling…";h=mode==="skip"?"Tap Skip to results on the stadium to end the battle.":(mode==="battle"?"Watch your colour battle!":"")}
+  if(busy){label="Battling…";h=mode==="battle"?"Watch your colour battle!":""}
   else if(!G.spun){rip=true;h="Pull the ripcord to give all "+n+" bladers a colour."}
   else if(locked){label="All "+G.plan+" round"+(G.plan===1?"":"s")+" played";h="Add a round in the scoreboard to keep playing."}
   else{label="Start round "+(G.round+1);enabled=true;onTap=()=>{G.round++;G.picks={};G.spun=false;save();buzz(20);arenaIdle();render()};h="Clears the colours so you can spin again."}
