@@ -539,14 +539,26 @@ function syncSound(){const b=$("soundBtn");b.setAttribute("aria-pressed",String(
 $("soundBtn").onclick=()=>{soundOn=!soundOn;ls.set("bb-sound",soundOn);syncSound();if(soundOn)SFX.pop()};
 document.addEventListener("pointerdown",()=>audio(),{once:true});
 
-const cf=$("confetti"),cx=cf.getContext("2d");let bits=[],cfRaf=0;
-function confetti(cols,n=160){if(reduce)return;const W=innerWidth,H=innerHeight,d=Math.min(2,devicePixelRatio||1);cf.width=W*d;cf.height=H*d;cx.setTransform(d,0,0,d,0,0);
-  for(let i=0;i<n;i++)bits.push({x:W/2+(Math.random()-.5)*80,y:H*.38,vx:(Math.random()-.5)*14,vy:-Math.random()*13-4,r:Math.random()*6,vr:(Math.random()-.5)*.4,c:cols[i%cols.length],l:1});
-  if(!cfRaf)cfRaf=requestAnimationFrame(cfStep)}
-function cfStep(){const W=innerWidth,H=innerHeight;cx.clearRect(0,0,W,H);
-  for(const b of bits){b.x+=b.vx;b.y+=b.vy;b.vy+=.35;b.vx*=.99;b.r+=b.vr;b.l-=.008;
+const cf=$("confetti"),cx=cf.getContext("2d");let bits=[],cfRaf=0,cfLast=0,cfKill=0,cfW=0,cfH=0;
+/* confetti: time-based (catches up after the phone pauses drawing) and always wiped within ~4 s */
+function cfClear(){cancelAnimationFrame(cfRaf);cfRaf=0;bits=[];clearTimeout(cfKill);cx.setTransform(1,0,0,1,0,0);cx.clearRect(0,0,cf.width,cf.height)}
+function confetti(cols,n=140){if(reduce)return;
+  const W=innerWidth,H=innerHeight,d=Math.min(2,devicePixelRatio||1);
+  if(cf.width!==Math.round(W*d)||cf.height!==Math.round(H*d)){cf.width=Math.round(W*d);cf.height=Math.round(H*d)}cfW=W;cfH=H;cx.setTransform(d,0,0,d,0,0);
+  if(bits.length>220)bits=bits.slice(-120);
+  for(let i=0;i<n;i++)bits.push({x:W/2+(Math.random()-.5)*80,y:H*.38,vx:(Math.random()-.5)*14,vy:-Math.random()*13-4,r:Math.random()*6,vr:(Math.random()-.5)*.4,c:cols[i%cols.length]||"#FFC233",l:1});
+  clearTimeout(cfKill);cfKill=setTimeout(cfClear,4200);            // safety net: never leave pieces on screen
+  if(!cfRaf){cfLast=0;cfRaf=requestAnimationFrame(cfStep)}}
+function cfStep(now){
+  const dt=cfLast?Math.min(4,(now-cfLast)/16.67):1;cfLast=now;     // frames since last draw (capped)
+  cx.clearRect(0,0,cfW,cfH);
+  for(const b of bits){b.x+=b.vx*dt;b.y+=b.vy*dt;b.vy+=.35*dt;b.vx*=Math.pow(.99,dt);b.r+=b.vr*dt;b.l-=.008*dt;
+    if(b.l<=0||b.y>cfH+30)continue;
     cx.save();cx.translate(b.x,b.y);cx.rotate(b.r);cx.globalAlpha=Math.max(0,Math.min(1,b.l*2));cx.fillStyle=b.c;cx.fillRect(-5,-3,10,6);cx.restore()}
-  bits=bits.filter(b=>b.l>0&&b.y<H+30);cfRaf=bits.length?requestAnimationFrame(cfStep):(cx.clearRect(0,0,W,H),0)}
+  bits=bits.filter(b=>b.l>0&&b.y<cfH+30);
+  if(bits.length)cfRaf=requestAnimationFrame(cfStep);else cfClear()}
+document.addEventListener("visibilitychange",cfClear);
+addEventListener("resize",()=>{if(bits.length)cfClear()});
 
 function toast(text,hex){const t=document.createElement("div");t.className="toast";
   if(hex){const i=document.createElement("i");i.style.background=hex;t.appendChild(i)}
@@ -1049,7 +1061,7 @@ function render(){
   else if(waiting.length){label=waiting.length+" more to draw…";h=host?"New round unlocks when everyone has drawn.":""}
   else if(host&&Date.now()<celebrateUntil){label="Round complete!";h="Next round in a moment…"}
   else if(host&&S.plan&&S.round>=S.plan){label="All "+S.plan+" round"+(S.plan===1?"":"s")+" played";h="Add a round in the scoreboard to keep playing."}
-  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
+  else if(host){label="Start round "+(S.round+1);enabled=true;onTap=()=>{justDrew=null;cfClear();act({t:"newround",pid:myPid,open:true,from:S.round},"Starting round "+(S.round+1)+"…")};h="Clears the colours and opens the next draw."}
   else if(S.plan&&S.round>=S.plan){label="Game complete!";h="See the final standings in the scoreboard."}
   else{label="Round complete!";h="Waiting for "+hostName()+" to start the next round."}
   if(rip&&BIG.matches){rip=false;label="Let it rip!";enabled=true;onTap=draw;h="Click the button to launch your blade."}
