@@ -215,9 +215,14 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .slot .av{background:transparent!important}
 
 /* remove a player */
-.tile .lead-tag{display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:800;
+.tile .lead-tag{display:inline-flex;align-items:center;gap:6px;margin-top:4px;padding:3px 12px 3px 6px;border-radius:999px;font-size:.85rem;font-weight:800;
   background:linear-gradient(180deg,#FFD45C,#F0A400);color:#1A1300;box-shadow:0 2px 8px -2px rgba(255,194,51,.8);animation:popin .45s cubic-bezier(.2,1.6,.4,1) both}
+.tile .lead-tag .tro{font-size:1.75rem;line-height:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
+.tile .lead-tag.silver{background:linear-gradient(180deg,#F4F6FB,#B8C0D2);color:#262B40;box-shadow:0 2px 8px -2px rgba(200,208,225,.8)}
+.tile .lead-tag.silver .tro,.silver .tro,.tro.silver{filter:grayscale(1) brightness(1.35) contrast(1.15) drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 .tile.leader{box-shadow:0 0 0 3px #FFC233,0 8px 24px -8px rgba(255,194,51,.7)}
+.tile.second{box-shadow:0 0 0 3px #C9D0E0,0 8px 20px -8px rgba(200,208,225,.6)}
+.score thead th .tro{display:block;font-size:1.5rem;line-height:1;margin:0 auto 2px}
 .tile .rm{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--muted);font-size:.9rem;line-height:1;padding:0}
 .tile .rm:hover{color:var(--bad);border-color:var(--bad)}
 .tile .confirm{position:absolute;inset:0;border-radius:18px;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center;color:var(--ink);animation:fade .2s}
@@ -763,7 +768,8 @@ for(const b of $("modeSeg").children)b.onclick=()=>{mode=b.dataset.mode;ls.set("
 const scoreOf=(r,pid)=>(G.scores[r]&&G.scores[r][pid])||0;
 /* ---------- leader trophy ---------- */
 function leaderInfo(ids,upto){const tot={};let best=0;for(const p of ids){let t=0;for(let r=1;r<=upto;r++)t+=scoreOf(r,p);tot[p]=t;if(t>best)best=t}
-  return {tot,best,set:new Set(best>0?ids.filter(p=>tot[p]===best):[])}}
+  let second=0;for(const p of ids)if(tot[p]<best&&tot[p]>second)second=tot[p];
+  return {tot,best,set:new Set(best>0?ids.filter(p=>tot[p]===best):[]),set2:new Set(second>0?ids.filter(p=>tot[p]===second):[])}}
 let lastLead=null;
 let leadTimer=0,leadPending=null;
 function leadToast(L,nameFn){const key=[...L.set].sort().join(",");
@@ -773,7 +779,12 @@ function leadToast(L,nameFn){const key=[...L.set].sort().join(",");
   // wait until the scores settle, so quick taps announce only the final result
   leadTimer=setTimeout(()=>{const k=leadPending;leadPending=null;if(k===lastLead)return;lastLead=k;if(!k)return;
     const n=k.split(",").map(nameFn);toast("🏆 "+(n.length===1?n[0]+" takes the lead!":n.join(" & ")+" are tied for the lead!"));SFX.pop()},1100)}
-function trophyTag(d,L,id){if(!L.set.has(id))return;d.classList.add("leader");const t=document.createElement("span");t.className="lead-tag";t.textContent="🏆 Leader · "+L.tot[id];d.appendChild(t)}
+function trophyTag(d,L,id){const first=L.set.has(id),second=L.set2.has(id);if(!first&&!second)return;
+  d.classList.add(first?"leader":"second");const t=document.createElement("span");t.className="lead-tag"+(first?"":" silver");
+  const i=document.createElement("span");i.className="tro";i.textContent="🏆";i.setAttribute("aria-hidden","true");
+  t.append(i,document.createTextNode((first?"Leader":"2nd")+" · "+L.tot[id]));d.appendChild(t)}
+function thTrophy(th,L,id){if(!L.set.has(id)&&!L.set2.has(id))return;const i=document.createElement("span");i.className="tro"+(L.set.has(id)?"":" silver");i.textContent="🏆";
+  i.setAttribute("aria-label",L.set.has(id)?"Leader":"Second place");th.appendChild(i)}
 
 function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);(G.scores[r]=G.scores[r]||{})[pid]=v;save();buzz(10);render()}
 $("addRound").onclick=()=>{G.plan=Math.min(99,G.plan+1);save();buzz(20);render()};
@@ -791,7 +802,7 @@ function renderScore(){
   const thead=document.createElement("thead"),hr=document.createElement("tr");const corner=document.createElement("th");corner.className="rl";hr.appendChild(corner);
   const showCol=G.spun&&!busy;
   for(const p of pids){const th=document.createElement("th");const sw=document.createElement("span");sw.className="sw";
-    if(showCol&&G.picks[p])sw.style.background=by[G.picks[p]].hex;else sw.style.visibility="hidden";th.appendChild(sw);th.appendChild(document.createTextNode((LEADS.set.has(p)?"🏆 ":"")+nm[p]));th.title=nm[p];hr.appendChild(th)}
+    if(showCol&&G.picks[p])sw.style.background=by[G.picks[p]].hex;else sw.style.visibility="hidden";thTrophy(th,LEADS,p);th.appendChild(sw);th.appendChild(document.createTextNode(nm[p]));th.title=nm[p];hr.appendChild(th)}
   thead.appendChild(hr);t.appendChild(thead);
   const tb=document.createElement("tbody");
   for(let r=1;r<=G.plan;r++){const tr=document.createElement("tr");const played=r<=G.round,editing=played&&r===editRound;
