@@ -222,7 +222,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .tile .lead-tag.silver .tro,.silver .tro,.tro.silver{filter:grayscale(1) brightness(1.35) contrast(1.15) drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 .tile.leader{box-shadow:0 0 0 3px #FFC233,0 8px 24px -8px rgba(255,194,51,.7)}
 .tile.second{box-shadow:0 0 0 3px #C9D0E0,0 8px 20px -8px rgba(200,208,225,.6)}
-.score thead th .tro{display:block;font-size:1.5rem;line-height:1;margin:0 auto 2px}
+.score thead th .tro{display:inline-block;font-size:1.25rem;line-height:1;margin-left:4px;vertical-align:-3px}
 .tile .rm{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--muted);font-size:.9rem;line-height:1;padding:0}
 .tile .rm:hover{color:var(--bad);border-color:var(--bad)}
 .tile .confirm{position:absolute;inset:0;border-radius:18px;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center;color:var(--ink);animation:fade .2s}
@@ -802,7 +802,7 @@ function renderScore(){
   const thead=document.createElement("thead"),hr=document.createElement("tr");const corner=document.createElement("th");corner.className="rl";hr.appendChild(corner);
   const showCol=G.spun&&!busy;
   for(const p of pids){const th=document.createElement("th");const sw=document.createElement("span");sw.className="sw";
-    if(showCol&&G.picks[p])sw.style.background=by[G.picks[p]].hex;else sw.style.visibility="hidden";thTrophy(th,LEADS,p);th.appendChild(sw);th.appendChild(document.createTextNode(nm[p]));th.title=nm[p];hr.appendChild(th)}
+    if(showCol&&G.picks[p])sw.style.background=by[G.picks[p]].hex;else sw.style.visibility="hidden";th.appendChild(sw);th.appendChild(document.createTextNode(nm[p]));thTrophy(th,LEADS,p);th.title=nm[p];hr.appendChild(th)}
   thead.appendChild(hr);t.appendChild(thead);
   const tb=document.createElement("tbody");
   for(let r=1;r<=G.plan;r++){const tr=document.createElement("tr");const played=r<=G.round,editing=played&&r===editRound;

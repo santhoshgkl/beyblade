@@ -225,7 +225,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .tile .lead-tag.silver .tro,.silver .tro,.tro.silver{filter:grayscale(1) brightness(1.35) contrast(1.15) drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 .tile.leader{box-shadow:0 0 0 3px #FFC233,0 8px 24px -8px rgba(255,194,51,.7)}
 .tile.second{box-shadow:0 0 0 3px #C9D0E0,0 8px 20px -8px rgba(200,208,225,.6)}
-.score thead th .tro{display:block;font-size:1.5rem;line-height:1;margin:0 auto 2px}
+.score thead th .tro{display:inline-block;font-size:1.25rem;line-height:1;margin-left:4px;vertical-align:-3px}
 .tile .rm{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--muted);font-size:.9rem;line-height:1;padding:0}
 .tile .rm:hover{color:var(--bad);border-color:var(--bad)}
 .tile .confirm{position:absolute;inset:0;border-radius:18px;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center;color:var(--ink);animation:fade .2s}
@@ -893,7 +893,7 @@ function renderScore(){
   const owner={};for(const c in S.picks)owner[S.picks[c]]=c;
   for(const p of pids){const th=document.createElement("th");const sw=document.createElement("span");sw.className="sw";
     sw.style.background=owner[p]?byId[owner[p]].hex:"transparent";if(!owner[p])sw.style.visibility="hidden";
-    thTrophy(th,LEADS,p);th.appendChild(sw);th.appendChild(document.createTextNode(nameOf(p)));th.title=nameOf(p);hr.appendChild(th)}
+    th.appendChild(sw);th.appendChild(document.createTextNode(nameOf(p)));thTrophy(th,LEADS,p);th.title=nameOf(p);hr.appendChild(th)}
   thead.appendChild(hr);t.appendChild(thead);
   // one row per round
   const tb=document.createElement("tbody");
