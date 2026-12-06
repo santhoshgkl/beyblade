@@ -215,6 +215,9 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .slot .av{background:transparent!important}
 
 /* remove a player */
+.tile .lead-tag{display:inline-flex;align-items:center;gap:4px;margin-top:2px;padding:3px 10px;border-radius:999px;font-size:.78rem;font-weight:800;
+  background:linear-gradient(180deg,#FFD45C,#F0A400);color:#1A1300;box-shadow:0 2px 8px -2px rgba(255,194,51,.8);animation:popin .45s cubic-bezier(.2,1.6,.4,1) both}
+.tile.leader{box-shadow:0 0 0 3px #FFC233,0 8px 24px -8px rgba(255,194,51,.7)}
 .tile .rm{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:50%;border:1px solid var(--line);background:var(--panel2);color:var(--muted);font-size:.9rem;line-height:1;padding:0}
 .tile .rm:hover{color:var(--bad);border-color:var(--bad)}
 .tile .confirm{position:absolute;inset:0;border-radius:18px;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:10px;text-align:center;color:var(--ink);animation:fade .2s}
@@ -562,7 +565,7 @@ $("cMinus").onclick=()=>{count=Math.max(2,count-1);syncCount()};$("cPlus").oncli
 $("pMinus").onclick=()=>{plan=Math.max(1,plan-1);syncPlan()};$("pPlus").onclick=()=>{plan=Math.min(99,plan+1);syncPlan()};
 $("clearNames").onclick=()=>{names=[];ls.set("bbh-names",names);for(let i=0;i<count;i++){const el=$("n"+i);el.value="";el.classList.remove("bad")}$("n0").focus()};
 
-function startGame(){
+function startGame(){lastLead=null;leadPending=null;clearTimeout(leadTimer);
   const list=[];let ok=true;$("setupMsg").textContent="";
   for(let i=0;i<count;i++){const el=$("n"+i),n=cleanName(el.value);el.classList.remove("bad");
     if(!n){el.classList.add("bad");ok=false;continue}
@@ -575,7 +578,7 @@ function startGame(){
   save();confirmReset=confirmEnd=confirmRemove=false;editRound=0;show("game");arenaIdle();render();
 }
 $("startBtn").onclick=startGame;
-$("continueBtn").onclick=()=>{G=ls.get("bbh-game");if(!G)return;show("game");arenaIdle();render()};
+$("continueBtn").onclick=()=>{lastLead=null;leadPending=null;clearTimeout(leadTimer);G=ls.get("bbh-game");if(!G)return;show("game");arenaIdle();render()};
 function initSetup(){
   const g=ls.get("bbh-game");const box=$("continueBox");
   if(g&&Array.isArray(g.players)&&g.players.length){box.hidden=false;
@@ -758,13 +761,28 @@ for(const b of $("modeSeg").children)b.onclick=()=>{mode=b.dataset.mode;ls.set("
 
 /* ---------- scoreboard (host edits everything) ---------- */
 const scoreOf=(r,pid)=>(G.scores[r]&&G.scores[r][pid])||0;
-function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);(G.scores[r]=G.scores[r]||{})[pid]=v;save();buzz(10);renderScore()}
+/* ---------- leader trophy ---------- */
+function leaderInfo(ids,upto){const tot={};let best=0;for(const p of ids){let t=0;for(let r=1;r<=upto;r++)t+=scoreOf(r,p);tot[p]=t;if(t>best)best=t}
+  return {tot,best,set:new Set(best>0?ids.filter(p=>tot[p]===best):[])}}
+let lastLead=null;
+let leadTimer=0,leadPending=null;
+function leadToast(L,nameFn){const key=[...L.set].sort().join(",");
+  if(lastLead===null){lastLead=key;return}
+  if(key===(leadPending===null?lastLead:leadPending))return;
+  leadPending=key;clearTimeout(leadTimer);
+  // wait until the scores settle, so quick taps announce only the final result
+  leadTimer=setTimeout(()=>{const k=leadPending;leadPending=null;if(k===lastLead)return;lastLead=k;if(!k)return;
+    const n=k.split(",").map(nameFn);toast("🏆 "+(n.length===1?n[0]+" takes the lead!":n.join(" & ")+" are tied for the lead!"));SFX.pop()},1100)}
+function trophyTag(d,L,id){if(!L.set.has(id))return;d.classList.add("leader");const t=document.createElement("span");t.className="lead-tag";t.textContent="🏆 Leader · "+L.tot[id];d.appendChild(t)}
+
+function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);(G.scores[r]=G.scores[r]||{})[pid]=v;save();buzz(10);render()}
 $("addRound").onclick=()=>{G.plan=Math.min(99,G.plan+1);save();buzz(20);render()};
 $("removeRound").onclick=()=>{confirmRemove=true;renderScore()};
 $("removeNo").onclick=()=>{confirmRemove=false;renderScore()};
 $("removeYes").onclick=()=>{confirmRemove=false;if(G.plan>Math.max(1,G.round)){G.plan--;save()}buzz(20);render()};
 function renderScore(){
   const pids=G.players.map(p=>p.id),nm=Object.fromEntries(G.players.map(p=>[p.id,p.name])),by=byIdOf();
+  const LEADS=leaderInfo(pids,G.round);
   const totals={};for(const p of pids){totals[p]=0;for(let r=1;r<=G.round;r++)totals[p]+=scoreOf(r,p)}
   const best=Math.max(0,...pids.map(p=>totals[p]));
   if(!editRound||editRound>G.round)editRound=G.round;
@@ -773,7 +791,7 @@ function renderScore(){
   const thead=document.createElement("thead"),hr=document.createElement("tr");const corner=document.createElement("th");corner.className="rl";hr.appendChild(corner);
   const showCol=G.spun&&!busy;
   for(const p of pids){const th=document.createElement("th");const sw=document.createElement("span");sw.className="sw";
-    if(showCol&&G.picks[p])sw.style.background=by[G.picks[p]].hex;else sw.style.visibility="hidden";th.appendChild(sw);th.appendChild(document.createTextNode(nm[p]));th.title=nm[p];hr.appendChild(th)}
+    if(showCol&&G.picks[p])sw.style.background=by[G.picks[p]].hex;else sw.style.visibility="hidden";th.appendChild(sw);th.appendChild(document.createTextNode((LEADS.set.has(p)?"🏆 ":"")+nm[p]));th.title=nm[p];hr.appendChild(th)}
   thead.appendChild(hr);t.appendChild(thead);
   const tb=document.createElement("tbody");
   for(let r=1;r<=G.plan;r++){const tr=document.createElement("tr");const played=r<=G.round,editing=played&&r===editRound;
@@ -812,6 +830,7 @@ function renderScore(){
 /* ---------- render ---------- */
 function render(){
   if(!G||$("game").hidden)return;
+  const LEAD=leaderInfo(G.players.map(p=>p.id),G.round);leadToast(LEAD,id=>(G.players.find(p=>p.id===id)||{}).name||"");
   const by=byIdOf(),n=G.players.length,locked=G.plan&&G.round>=G.plan&&G.spun;
   $("roundBig").textContent=G.round?"Round "+G.round+" of "+G.plan:"Round 0 of "+G.plan;
   $("arenaKick").textContent=G.round?"Round "+G.round:"Ready";
@@ -828,7 +847,7 @@ function render(){
     const av=document.createElement("div");av.className="av";av.textContent=p.name.charAt(0).toUpperCase();if(c){av.style.background="rgba(255,255,255,.18)";av.style.color=textOn(c.hex)}
     const a=document.createElement("div");a.className="nm";a.textContent=p.name;
     const st=document.createElement("div");st.className="st";st.textContent=c?c.name:(busy?"Spinning…":"Ready");if(c)st.style.color="inherit";
-    d.append(av,a,st);tiles.appendChild(d)}
+    d.append(av,a,st);trophyTag(d,LEAD,p.id);tiles.appendChild(d)}
   renderScore();
   // host tools
   const ta=$("toolActs");ta.innerHTML="";
