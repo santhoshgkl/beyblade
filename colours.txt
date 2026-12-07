@@ -29,3 +29,5 @@ Grape, #5A2A82
 Violet, #8F5CF0
 Jade, #00A36C
 Red Rocket, #FF5A1F
+Obsidian, #3B3346
+Indigo, #3949AB
