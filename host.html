@@ -484,14 +484,23 @@ function hint(t,err){const h=$("hint");h.textContent=t||"";h.className="hint"+(e
 
 /* ---------- sound, buzz, confetti, toasts, countdown ---------- */
 let soundOn=ls.get("bb-sound")!==false, ac=null;
-function audio(){if(!soundOn)return null;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state==="suspended")ac.resume();return ac}catch(e){return null}}
+function audio(){if(!soundOn)return null;try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();if(ac.state!=="running")ac.resume().catch(()=>{});return ac}catch(e){return null}}
+/* iPhones: play as media (so the silent switch doesn't mute the game) and unlock sound on real taps */
+function unlockAudio(){if(!soundOn)return;try{
+  if(navigator.audioSession&&navigator.audioSession.type!=="playback")navigator.audioSession.type="playback";
+  ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+  if(ac.state!=="running")ac.resume().catch(()=>{});
+  const b=ac.createBuffer(1,1,22050),s=ac.createBufferSource();s.buffer=b;s.connect(ac.destination);s.start(0);   // silent blip wakes the speaker
+}catch(e){}}
+for(const ev of ["touchend","pointerup","click","keydown"])document.addEventListener(ev,unlockAudio,{passive:true,capture:true});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&ac&&ac.state!=="running")ac.resume().catch(()=>{})});
 function tone(f,d,type="square",vol=.06,f2){const a=audio();if(!a)return;const t=a.currentTime,o=a.createOscillator(),g=a.createGain();
   o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);
   g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d+.02)}
 const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 function syncSound(){const b=$("soundBtn");b.setAttribute("aria-pressed",String(soundOn));b.textContent=soundOn?"♪":"✕";b.setAttribute("aria-label",soundOn?"Sound on":"Sound off")}
 $("soundBtn").onclick=()=>{soundOn=!soundOn;ls.set("bb-sound",soundOn);syncSound();if(soundOn)SFX.pop()};
-document.addEventListener("pointerdown",()=>audio(),{once:true});
+
 
 const cf=$("confetti"),cx=cf.getContext("2d");let bits=[],cfRaf=0,cfLast=0,cfKill=0,cfW=0,cfH=0;
 /* confetti: time-based (catches up after the phone pauses drawing) and always wiped within ~4 s */
