@@ -232,6 +232,8 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .tile .confirm p{font-weight:700;font-size:.9rem}
 .tile .confirm div{display:flex;gap:6px}
 .tile .confirm button{padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:.85rem}
+.quota{font-size:.82rem;color:var(--muted);text-align:center;margin:0}
+.quota.low{color:var(--bad)}
 .notice{background:var(--panel);border:1px solid var(--bad);border-radius:16px;padding:12px 14px;font-size:.9rem}
 
 /* scoreboard: players across, rounds down, totals at the bottom */
@@ -365,6 +367,7 @@ input.bad{border-color:var(--bad);animation:shake .35s}
         <small style="font-weight:400;color:var(--muted);font-size:.82rem">You can add more rounds during the game.</small></div>
       <button class="gold" id="createBtn" type="button">Create game</button>
       <p class="msg" id="hostMsg"></p>
+      <p class="quota" id="hostQuota" hidden></p>
     </div>
   </div>
 
@@ -602,7 +605,10 @@ function replay(list){
     if(!d||typeof d!=="object"||typeof d.pid!=="string")continue;
     const pid=d.pid.slice(0,40);
     const mgr=pid===st.creator||!!st.cohosts[pid];      // host or co-host
-    if(d.t==="create"){if(!st.creator){st.creator=pid;st.found=true;const v=validColours(d.colors);if(v){cols=v;by=mapOf(v);st.colors=v}}}
+    if(d.t==="create"){if(!st.creator){st.creator=pid;st.found=true;const v=validColours(d.colors);if(v){cols=v;by=mapOf(v);st.colors=v}
+      if(d.name)st.players[pid]={name:cleanName(d.name)||"Host"};
+      const x=Math.round(Number(d.expect));if(x>=2&&x<=cols.length)st.expect=x;
+      const pl=Math.round(Number(d.plan));if(pl>=1&&pl<=99)st.plan=pl}}
     else if(d.t==="hello"){const nm=cleanName(d.name)||"Player";
       if(nameTaken(st,nm,pid))st.clash[pid]=nm;            // same name already in this game: not allowed
       else{st.players[pid]={name:nm};delete st.clash[pid];delete st.kicked[pid]}}
@@ -630,6 +636,9 @@ function replay(list){
     else if(d.t==="newround"){if(mgr&&(d.from===undefined||d.from===st.round)&&!(st.plan&&st.round>=st.plan)){st.round++;st.picks={};st.open=!!d.open}}
     else if(d.t==="resetrounds"){if(mgr){st.round=0;st.picks={};st.open=false;st.scores={}}}
     else if(d.t==="plan"){if(mgr){const x=Math.round(Number(d.n));if(x>=1&&x<=99&&x>=st.round)st.plan=x}}
+    else if(d.t==="scores"){if(mgr&&Array.isArray(d.vals))for(const e of d.vals.slice(0,200)){if(!Array.isArray(e))continue;
+        const r=Math.round(Number(e[0])),t=String(e[1]||"").slice(0,40),v=Math.round(Number(e[2]));
+        if(r>=1&&r<=st.round&&t&&v>=0&&v<=999)(st.scores[r]=st.scores[r]||{})[t]=v}}
     else if(d.t==="score"){if(mgr){const r=Math.round(Number(d.round)),v=Math.round(Number(d.v)),t=String(d.target||"").slice(0,40);
       if(r>=1&&r<=st.round&&t&&v>=0&&v<=999){(st.scores[r]=st.scores[r]||{})[t]=v}}}
   }
@@ -686,6 +695,7 @@ async function poll(){
 }
 async function post(obj){
   const r=await fetch(RELAY+"/"+topic(),{method:"POST",body:JSON.stringify(obj)});
+  if(r.status===429){const e=new Error("limit");e.limit=true;checkQuota();throw e}
   if(!r.ok)throw new Error("HTTP "+r.status);
   const j=await r.json().catch(()=>({}));
   if(j&&j.id&&j.event==="message"&&typeof j.message==="string"&&!msgs.some(x=>x.id===j.id)){
@@ -693,6 +703,17 @@ async function post(obj){
     clearTimeout(reconcileTimer);reconcileTimer=setTimeout(poll,2000)} // confirm order in the background
   return j.id||null;
 }
+/* ---------- the free relay's daily allowance (250 moves per Wi-Fi / internet connection) ---------- */
+let quota=null;
+async function checkQuota(){try{const r=await fetch(RELAY+"/v1/account",{cache:"no-store"});if(!r.ok)return;const j=await r.json();
+  quota={left:j.stats.messages_remaining,max:j.limits.messages,reset:j.stats.reset_at*1000};showQuota()}catch(e){}}
+function resetText(){if(!quota||!quota.reset)return "within 12 hours";const d=new Date(quota.reset);
+  return "at "+d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+(d.toDateString()!==new Date().toDateString()?" tomorrow":"")}
+function limitText(){return "This Wi-Fi has used today's free relay allowance ("+((quota&&quota.max)||250)+" moves). It resets "+resetText()+". Switch this phone to mobile data, or play Stadium Master, which doesn't need the relay."}
+const errText=(e,fallback)=>e&&e.limit?limitText():fallback;
+function showQuota(){const el=$("hostQuota");if(!el||!quota)return;el.hidden=false;
+  el.className="quota"+(quota.left<40?" low":"");
+  el.textContent=quota.left<=0?limitText():"Relay allowance on this Wi-Fi: "+quota.left+" of "+quota.max+" moves left today"+(quota.left<40?". A full game can use around 50, so it may run out.":".")}
 function listen(){
   stopListen();
   try{
@@ -718,8 +739,8 @@ async function createGame(){
   code=newCode();ls.set("bb-game",{code});
   S=emptyState();prev=null;msgs=[];enterGame();setStatus("wait","Connecting");
   const list=FILE_COLORS||DEFAULT_COLORS;
-  try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex])});await post({t:"hello",pid:myPid,name});await post({t:"expect",pid:myPid,n:expectPick});await post({t:"plan",pid:myPid,n:planPick})}
-  catch(e){setStatus("bad","Offline");hint("Couldn't create the game. Check your internet and try again.",true)}
+  try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex]),name,expect:expectPick,plan:planPick})}   // one message, not four
+  catch(e){setStatus(e&&e.limit?"live":"bad",e&&e.limit?"Live":"Offline");hint(errText(e,"Couldn't create the game. Check your internet and try again."),true)}
   listen();poll();
 }
 
@@ -736,7 +757,7 @@ async function joinGame(c,name){
   if(S.ended){code=null;$("joinMsg").textContent="Game "+c+" has ended. Ask the host for the new code.";bad($("codeInput"));return}
   if(nameTaken(S,name,myPid)){$("joinMsg").textContent=name+" is already in this game. Pick a different name.";showSugs(name);code=null;bad($("joinName"));return}
   // claim the name, then check nobody else took it at the same moment
-  try{await post({t:"hello",pid:myPid,name})}catch(e){code=null;$("joinMsg").textContent="Can't connect. Check your internet and try again.";return}
+  try{await post({t:"hello",pid:myPid,name})}catch(e){code=null;$("joinMsg").textContent=errText(e,"Can't connect. Check your internet and try again.");return}
   for(let i=0;i<4;i++){await poll();if(S.players[myPid]||S.clash[myPid])break;await new Promise(r=>setTimeout(r,400))}
   if(!S.players[myPid]){$("joinMsg").textContent=name+" was just taken by someone else. Pick a different name.";showSugs(name);code=null;bad($("joinName"));return}
   ls.set("bb-game",{code});
@@ -777,7 +798,7 @@ async function draw(){
       if(id&&results[id]){outcome=results[id];break}
       if(i===8||i===25)await poll();else await new Promise(r=>setTimeout(r,250))}
     if(!outcome){const mc=myColor();outcome=mc?{c:mc}:{err:"The draw is taking a while. Check the bladers list in a moment."}}
-  }catch(e){outcome={err:"Couldn't reach the server. Check your internet and try again."}}
+  }catch(e){outcome={err:errText(e,"Couldn't reach the server. Check your internet and try again.")}}
   // let the top spin for a moment of suspense
   const wait=Math.max(0,(reduce?0:SPIN_MS)-(performance.now()-started));await new Promise(r=>setTimeout(r,wait));
   $("bowl").classList.remove("fast");disc.className="top spin-slow";
@@ -790,7 +811,7 @@ let pending=null;
 async function act(obj,label){
   if(pending)return;                       // ignore extra taps while one is in flight
   pending=label||"One moment…";hint("");render();buzz(20);
-  try{await post(obj)}catch(e){hint("Couldn't reach the server. Try again.",true)}
+  try{await post(obj)}catch(e){hint(errText(e,"Couldn't reach the server. Try again."),true)}
   pending=null;render()}
 function enterGame(){lastLead=null;leadPending=null;clearTimeout(leadTimer);show("game");hint("");$("disc").style.background="";justDrew=null;history.replaceState(null,"",location.pathname);render()}
 function exitWith(text){
@@ -807,6 +828,7 @@ async function hostLeave(){$("endYes").disabled=true;$("endYes").textContent="Le
   try{await post(nh?{t:"handover",pid:myPid,to:nh}:{t:"end",pid:myPid})}catch(e){}
   $("endYes").disabled=false;$("endYes").textContent="End game and leave";confirmLeave=false;leave()}
 function leave(){
+  flushScores();
   COLORS=FILE_COLORS||DEFAULT_COLORS;byId=mapOf(COLORS);
   stopListen();ls.del("bb-game");code=null;S=emptyState();prev=null;msgs=[];lastConn="off";confirmReset=false;
   history.replaceState(null,"",location.pathname);initHome();show("home");
@@ -878,8 +900,13 @@ function trophyTag(d,L,id){const first=L.set.has(id),second=L.set2.has(id);if(!f
 function thTrophy(th,L,id){if(!L.set.has(id)&&!L.set2.has(id))return;const i=document.createElement("span");i.className="tro"+(L.set.has(id)?"":" silver");i.textContent="🏆";
   i.setAttribute("aria-label",L.set.has(id)?"Leader":"Second place");th.appendChild(i)}
 const scoreOf=(r,pid)=>{const k=r+":"+pid;if(k in scoreWant)return scoreWant[k];return (S.scores[r]&&S.scores[r][pid])||0};
-function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);const k=r+":"+pid;scoreWant[k]=v;render();buzz(10);
-  const c=code;scoreQueue=scoreQueue.then(()=>c===code?post({t:"score",pid:myPid,target:pid,round:r,v}):null).catch(()=>hint("Couldn't save a score. Check your internet.",true))}
+let pendingScores={},scoreTimer=0;
+function bump(r,pid,d){const v=Math.max(0,scoreOf(r,pid)+d);const k=r+":"+pid;scoreWant[k]=v;pendingScores[k]=v;render();buzz(10);
+  clearTimeout(scoreTimer);scoreTimer=setTimeout(flushScores,800)}         // send a burst of taps as one message
+function flushScores(){clearTimeout(scoreTimer);const vals=Object.entries(pendingScores).map(([k,v])=>{const i=k.indexOf(":");return [+k.slice(0,i),k.slice(i+1),v]});
+  pendingScores={};if(!vals.length||!code)return;const c=code;
+  scoreQueue=scoreQueue.then(()=>c===code?post({t:"scores",pid:myPid,vals}):null).catch(e=>hint(errText(e,"Couldn't save a score. Check your internet."),true))}
+addEventListener("pagehide",flushScores);document.addEventListener("visibilitychange",()=>{if(document.hidden)flushScores()});
 function settleScores(){for(const k in scoreWant){const [r,pid]=k.split(":");if(((S.scores[r]&&S.scores[r][pid])||0)===scoreWant[k])delete scoreWant[k]}}
 let confirmRemove=false;
 $("removeRound").onclick=()=>{confirmRemove=true;renderScore()};
@@ -1129,7 +1156,7 @@ function openJoin(prefill){
 }
 function goHome(){if(code)return;history.replaceState(null,"",location.pathname);initHome();show("home")}
 $("logoBtn").onclick=goHome;
-$("goHost").onclick=()=>{$("kickNotice").hidden=true;show("hostSetup");$("hostMsg").textContent="";setTimeout(()=>$("hostName").focus(),50)};
+$("goHost").onclick=()=>{checkQuota();$("kickNotice").hidden=true;show("hostSetup");$("hostMsg").textContent="";setTimeout(()=>$("hostName").focus(),50)};
 $("goJoin").onclick=()=>{$("kickNotice").hidden=true;openJoin(null)};
 $("resumeBtn").onclick=resume;
 for(const b of document.querySelectorAll("[data-back]"))b.onclick=goHome;
