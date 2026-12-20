@@ -232,8 +232,6 @@ input.bad{border-color:var(--bad);animation:shake .35s}
 .tile .confirm p{font-weight:700;font-size:.9rem}
 .tile .confirm div{display:flex;gap:6px}
 .tile .confirm button{padding:6px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-size:.85rem}
-.quota{font-size:.82rem;color:var(--muted);text-align:center;margin:0}
-.quota.low{color:var(--bad)}
 .notice{background:var(--panel);border:1px solid var(--bad);border-radius:16px;padding:12px 14px;font-size:.9rem}
 
 /* scoreboard: players across, rounds down, totals at the bottom */
@@ -367,7 +365,6 @@ input.bad{border-color:var(--bad);animation:shake .35s}
         <small style="font-weight:400;color:var(--muted);font-size:.82rem">You can add more rounds during the game.</small></div>
       <button class="gold" id="createBtn" type="button">Create game</button>
       <p class="msg" id="hostMsg"></p>
-      <p class="quota" id="hostQuota" hidden></p>
     </div>
   </div>
 
@@ -500,9 +497,11 @@ function validColours(arr){if(!Array.isArray(arr))return null;const out=[],seen=
   return out.length>=2?out:null}
 let FILE_COLORS=null;                 // from colours.txt, used when this phone creates a game
 let COLORS=DEFAULT_COLORS, byId=mapOf(COLORS);   // the list of the game on screen
-/* Relay: ntfy.sh (free, no account). Every phone posts its moves to one topic and
-   replays the same ordered list, so every phone computes the same result. */
-const RELAY=window.BB_RELAY||"https://ntfy.sh";
+/* Relay: a Firebase Realtime Database (free). Every phone adds its moves to one list per game
+   (games/<topic>); Firebase gives each move an ID in the order it arrived, so every phone
+   replays the same ordered list and computes the same result. The database rules only allow
+   adding new moves: nothing can be edited or deleted. */
+const RELAY=window.BB_RELAY||"https://beyblade-draw-default-rtdb.firebaseio.com";
 const TOPIC_PREFIX="bbcolourdraw-v3-k7q-";
 const $=id=>document.getElementById(id);
 const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
@@ -615,7 +614,7 @@ function replay(list){
     else if(d.t==="expect"){if(mgr){const x=Math.round(Number(d.n));if(x>=2&&x<=cols.length)st.expect=x}}
     else if(d.t==="end"){if(pid===st.creator)st.ended=true}
     else if(d.t==="cohost"){const t=String(d.target||"").slice(0,40);
-      if(pid===st.creator&&t!==st.creator&&st.players[t]){if(d.on){if(!st.cohosts[t])st.cohosts[t]=m.time||Date.now()}else delete st.cohosts[t]}}
+      if(pid===st.creator&&t!==st.creator&&st.players[t]){if(d.on){if(!st.cohosts[t])st.cohosts[t]=(st.cseq=(st.cseq||0)+1)}else delete st.cohosts[t]}}
     else if(d.t==="handover"){const t=String(d.to||"").slice(0,40);
       if(pid===st.creator&&st.cohosts[t]&&st.players[t]){st.lastHost=st.players[pid]?st.players[pid].name:"The host";
         delete st.cohosts[t];st.creator=t;delete st.players[pid];for(const c in st.picks)if(st.picks[c]===pid)delete st.picks[c]}}
@@ -675,54 +674,45 @@ function events(a,b){
 }
 
 /* ---------- relay I/O ---------- */
+const gameURL=()=>RELAY+"/games/"+topic()+".json";
+// keep every move we've seen, in Firebase's order (its IDs sort by arrival time)
+function mergeMoves(list){let added=false;const seen=new Set(msgs.map(m=>m.id));
+  for(const m of list)if(m&&m.id&&typeof m.message==="string"&&!seen.has(m.id)){msgs.push(m);seen.add(m.id);added=true}
+  if(added){msgs.sort((x,y)=>x.id<y.id?-1:x.id>y.id?1:0);const [st,res]=replay(msgs);apply(st,res)}
+  return added}
+const fromObject=o=>o&&typeof o==="object"?Object.keys(o).map(k=>({id:k,message:o[k],event:"message"})):[];
 async function poll(){
   if(!code)return;
   if(polling){pollAgain=true;return}
   polling=true;
   try{
-    const r=await fetch(RELAY+"/"+topic()+"/json?poll=1&since=all",{cache:"no-store"});
+    const r=await fetch(gameURL(),{cache:"no-store"});
     if(!r.ok)throw new Error("HTTP "+r.status);
-    const txt=await r.text();
-    const got=txt.split("\n").filter(Boolean).map(l=>{try{return JSON.parse(l)}catch(e){return null}}).filter(m=>m&&m.event==="message");
-    const have=new Set(got.map(m=>m.id)),missing=msgs.filter(m=>!have.has(m.id));
-    if(missing.length)got.push(...missing);          // never drop moves we've already seen (a slow, stale check)
-    msgs=got;
-    const [st,res]=replay(msgs);apply(st,res);
+    const data=await r.json();
+    if(!mergeMoves(fromObject(data))){const [st,res]=replay(msgs);apply(st,res)}
     setStatus("live","Live");
   }catch(e){setStatus("bad","Offline")}
   polling=false;
   if(pollAgain){pollAgain=false;poll()}else render();
 }
 async function post(obj){
-  const r=await fetch(RELAY+"/"+topic(),{method:"POST",body:JSON.stringify(obj)});
-  if(r.status===429){const e=new Error("limit");e.limit=true;checkQuota();throw e}
+  const text=JSON.stringify(obj);
+  const r=await fetch(gameURL(),{method:"POST",body:JSON.stringify(text)});   // stored as one text value
   if(!r.ok)throw new Error("HTTP "+r.status);
   const j=await r.json().catch(()=>({}));
-  if(j&&j.id&&j.event==="message"&&typeof j.message==="string"&&!msgs.some(x=>x.id===j.id)){
-    msgs.push(j);const [st,res]=replay(msgs);apply(st,res);          // show the result now
-    clearTimeout(reconcileTimer);reconcileTimer=setTimeout(poll,2000)} // confirm order in the background
-  return j.id||null;
+  if(j&&j.name)mergeMoves([{id:j.name,message:text,event:"message"}]);          // show the result now
+  return j.name||null;
 }
-/* ---------- the free relay's daily allowance (250 moves per Wi-Fi / internet connection) ---------- */
-let quota=null;
-async function checkQuota(){try{const r=await fetch(RELAY+"/v1/account",{cache:"no-store"});if(!r.ok)return;const j=await r.json();
-  quota={left:j.stats.messages_remaining,max:j.limits.messages,reset:j.stats.reset_at*1000};showQuota()}catch(e){}}
-function resetText(){if(!quota||!quota.reset)return "within 12 hours";const d=new Date(quota.reset);
-  return "at "+d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+(d.toDateString()!==new Date().toDateString()?" tomorrow":"")}
-function limitText(){return "This Wi-Fi has used today's free relay allowance ("+((quota&&quota.max)||250)+" moves). It resets "+resetText()+". Switch this phone to mobile data, or play Stadium Master, which doesn't need the relay."}
-const errText=(e,fallback)=>e&&e.limit?limitText():fallback;
-function showQuota(){const el=$("hostQuota");if(!el||!quota)return;el.hidden=false;
-  el.className="quota"+(quota.left<40?" low":"");
-  el.textContent=quota.left<=0?limitText():"Relay allowance on this Wi-Fi: "+quota.left+" of "+quota.max+" moves left today"+(quota.left<40?". A full game can use around 50, so it may run out.":".")}
+const errText=(e,fallback)=>fallback;
 function listen(){
   stopListen();
   try{
-    es=new EventSource(RELAY+"/"+topic()+"/sse");
-    es.onmessage=e=>{
-      let m;try{m=JSON.parse(e.data)}catch(_){return}
-      if(!m||m.event!=="message"||msgs.some(x=>x.id===m.id))return;
-      msgs.push(m);const [st,res]=replay(msgs);apply(st,res);
-      clearTimeout(reconcileTimer);reconcileTimer=setTimeout(poll,2000)};
+    es=new EventSource(gameURL());
+    const onData=(e,patch)=>{let d;try{d=JSON.parse(e.data)}catch(_){return}if(!d||typeof d.path!=="string")return;
+      if(d.path==="/")mergeMoves(fromObject(d.data));
+      else if(typeof d.data==="string")mergeMoves([{id:d.path.replace(/^\//,""),message:d.data,event:"message"}])};
+    es.addEventListener("put",onData);es.addEventListener("patch",onData);
+    es.addEventListener("cancel",()=>{stopListen();setTimeout(listen,3000)});
     es.onerror=()=>{};
   }catch(e){}
   clearInterval(pollTimer);pollTimer=setInterval(()=>{if(!es||es.readyState!==1)poll()},20000);
@@ -740,7 +730,7 @@ async function createGame(){
   S=emptyState();prev=null;msgs=[];enterGame();setStatus("wait","Connecting");
   const list=FILE_COLORS||DEFAULT_COLORS;
   try{await post({t:"create",pid:myPid,colors:list.map(c=>[c.id,c.name,c.hex]),name,expect:expectPick,plan:planPick})}   // one message, not four
-  catch(e){setStatus(e&&e.limit?"live":"bad",e&&e.limit?"Live":"Offline");hint(errText(e,"Couldn't create the game. Check your internet and try again."),true)}
+  catch(e){setStatus("bad","Offline");hint("Couldn't create the game. Check your internet and try again.",true)}
   listen();poll();
 }
 
@@ -1156,7 +1146,7 @@ function openJoin(prefill){
 }
 function goHome(){if(code)return;history.replaceState(null,"",location.pathname);initHome();show("home")}
 $("logoBtn").onclick=goHome;
-$("goHost").onclick=()=>{checkQuota();$("kickNotice").hidden=true;show("hostSetup");$("hostMsg").textContent="";setTimeout(()=>$("hostName").focus(),50)};
+$("goHost").onclick=()=>{$("kickNotice").hidden=true;show("hostSetup");$("hostMsg").textContent="";setTimeout(()=>$("hostName").focus(),50)};
 $("goJoin").onclick=()=>{$("kickNotice").hidden=true;openJoin(null)};
 $("resumeBtn").onclick=resume;
 for(const b of document.querySelectorAll("[data-back]"))b.onclick=goHome;
